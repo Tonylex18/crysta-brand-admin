@@ -12,42 +12,98 @@ const api = axios.create({
     },
 });
 
+// Session token storage. The access token lives 15 minutes; the refresh token (7 days)
+// is also set by the API as an httpOnly cookie, and kept here as a fallback for
+// browsers that block cross-site cookies.
+const ACCESS_TOKEN_KEY = 'authToken';
+const REFRESH_TOKEN_KEY = 'adminRefreshToken';
+
+export const tokenStorage = {
+    getAccessToken: () => localStorage.getItem(ACCESS_TOKEN_KEY),
+    getRefreshToken: () => localStorage.getItem(REFRESH_TOKEN_KEY),
+    setTokens: (accessToken?: string, refreshToken?: string) => {
+        if (accessToken) localStorage.setItem(ACCESS_TOKEN_KEY, accessToken);
+        if (refreshToken) localStorage.setItem(REFRESH_TOKEN_KEY, refreshToken);
+    },
+    clear: () => {
+        localStorage.removeItem(ACCESS_TOKEN_KEY);
+        localStorage.removeItem(REFRESH_TOKEN_KEY);
+    },
+};
+
+// Separate client for the refresh call: no interceptors (so a failed refresh can't
+// trigger another refresh), and withCredentials so the httpOnly refresh cookie is sent.
+const refreshClient = axios.create({
+    baseURL: API_BASE_URL,
+    withCredentials: true,
+    headers: {
+        'Content-Type': 'application/json',
+    },
+});
+
+type RefreshResponse = {
+    accessToken: string;
+    refreshToken?: string;
+    user: Admin;
+};
+
+// Concurrent 401s share one refresh request instead of each starting their own.
+let refreshInFlight: Promise<RefreshResponse> | null = null;
+
+const refreshSession = (): Promise<RefreshResponse> => {
+    if (!refreshInFlight) {
+        const refreshToken = tokenStorage.getRefreshToken();
+        refreshInFlight = refreshClient
+            .post<RefreshResponse>('admin/refresh-token', refreshToken ? { refreshToken } : {})
+            .then(({ data }) => {
+                tokenStorage.setTokens(data.accessToken, data.refreshToken);
+                return data;
+            })
+            .finally(() => {
+                refreshInFlight = null;
+            });
+    }
+    return refreshInFlight;
+};
+
+const redirectToLogin = () => {
+    tokenStorage.clear();
+    if (window.location.pathname !== '/auth') {
+        window.location.href = '/auth';
+    }
+};
+
 // Add auth token to requests if available
 api.interceptors.request.use((config) => {
-    const token = localStorage.getItem('authToken');
+    const token = tokenStorage.getAccessToken();
     if (token) {
         config.headers.Authorization = `Bearer ${token}`;
     }
     return config;
 });
 
-// Handle auth errors with token refresh
+// On 401: refresh the session once and retry the request. Only if the refresh
+// itself fails is the admin sent back to /auth.
 api.interceptors.response.use(
     (response) => response,
     async (error) => {
         const originalRequest = error.config;
+        const isAuthEndpoint = /admin\/(admin-login|refresh-token)/.test(originalRequest?.url || '');
 
-        if (error.response?.status === 401 && !originalRequest._retry) {
-            originalRequest._retry = true;
-
-            localStorage.removeItem('accessToken');
-            localStorage.removeItem('user');
-            window.location.href = '/auth';
-
-            try {
-                const refreshResponse = await authAPI.refreshToken();
-                localStorage.setItem('authToken', refreshResponse.accessToken);
-
-                originalRequest.headers.Authorization = `Bearer ${refreshResponse.accessToken}`;
-                return api(originalRequest);
-            } catch (refreshError) {
-                localStorage.removeItem('authToken');
-                window.location.href = '/';
-                return Promise.reject(refreshError);
-            }
+        if (error.response?.status !== 401 || !originalRequest || originalRequest._retry || isAuthEndpoint) {
+            return Promise.reject(error);
         }
 
-        return Promise.reject(error);
+        originalRequest._retry = true;
+
+        try {
+            const { accessToken } = await refreshSession();
+            originalRequest.headers.Authorization = `Bearer ${accessToken}`;
+            return api(originalRequest);
+        } catch (refreshError) {
+            redirectToLogin();
+            return Promise.reject(refreshError);
+        }
     }
 );
 
@@ -174,21 +230,21 @@ export type LocationCity = {
 
 // Auth API
 export const authAPI = {
-    signUp: async (name: string, email: string, password: string) => {
+    // Creates another admin account. Requires the caller to be signed in as an admin;
+    // it does not sign the new admin in. The first admin is created with the backend's
+    // `npm run create-admin` script.
+    createAdmin: async (name: string, email: string, password: string) => {
         const response = await api.post('admin/admin-signup', { name, email, password });
-        const data = response.data;
-        return {
-            admin: data.user,
-            token: data.accessToken,
-        };
+        return response.data;
     },
 
     signIn: async (email: string, password: string) => {
-        const response = await api.post('admin/admin-login', { email, password });
+        const response = await api.post('admin/admin-login', { email, password }, { withCredentials: true });
         const data = response.data;
         return {
             admin: data.user,
             token: data.accessToken,
+            refreshToken: data.refreshToken,
         };
     },
 
@@ -198,14 +254,11 @@ export const authAPI = {
     },
 
     signOut: async () => {
-        const response = await api.post('admin/admin-signout');
+        const response = await api.post('admin/admin-signout', {}, { withCredentials: true });
         return response.data;
     },
 
-    refreshToken: async () => {
-        const response = await api.post('admin/refresh-token');
-        return response.data;
-    },
+    refreshToken: refreshSession,
 };
 
 export const adminNotificationAPI = {

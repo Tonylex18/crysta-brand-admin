@@ -1,12 +1,11 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import { authAPI, type Admin } from '../lib/api';
+import { authAPI, tokenStorage, type Admin } from '../lib/api';
 
 type AuthContextType = {
   admin: Admin | null;
   loading: boolean;
   signIn: (email: string, password: string) => Promise<void>;
-  signUp: (name: string, email: string, password: string) => Promise<void>;
   signOut: () => Promise<void>;
 };
 
@@ -18,20 +17,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const initAuth = async () => {
-      const token = localStorage.getItem('authToken');
-      if (token) {
+      if (tokenStorage.getAccessToken() || tokenStorage.getRefreshToken()) {
         try {
+          // An expired access token is refreshed transparently by the API interceptor.
           const admin = await authAPI.getProfile();
           setAdmin(admin);
-        } catch (error) {
-          try {
-            const refreshResponse = await authAPI.refreshToken();
-            localStorage.setItem('authToken', refreshResponse.accessToken);
-            setAdmin(refreshResponse.user);
-          } catch (refreshError) {
-            localStorage.removeItem('authToken');
-            setAdmin(null);
-          }
+        } catch {
+          tokenStorage.clear();
+          setAdmin(null);
         }
       }
       setLoading(false);
@@ -41,25 +34,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signIn = async (email: string, password: string) => {
-    const { admin, token } = await authAPI.signIn(email, password);
-    localStorage.setItem('authToken', token);
-    setAdmin(admin);
-  };
-
-  const signUp = async (name: string, email: string, password: string) => {
-    const { admin, token } = await authAPI.signUp(name, email, password);
-    localStorage.setItem('authToken', token);
+    const { admin, token, refreshToken } = await authAPI.signIn(email, password);
+    tokenStorage.setTokens(token, refreshToken);
     setAdmin(admin);
   };
 
   const signOut = async () => {
-    await authAPI.signOut();
-    localStorage.removeItem('authToken');
-    setAdmin(null);
+    try {
+      // Revokes every refresh token for this admin on the server.
+      await authAPI.signOut();
+    } finally {
+      tokenStorage.clear();
+      setAdmin(null);
+    }
   };
 
   return (
-    <AuthContext.Provider value={{ admin, loading, signIn, signUp, signOut }}>
+    <AuthContext.Provider value={{ admin, loading, signIn, signOut }}>
       {children}
     </AuthContext.Provider>
   );
