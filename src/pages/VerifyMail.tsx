@@ -2,12 +2,14 @@ import { useEffect, useState } from 'react';
 import { verificationAPI } from '../lib/api';
 import { toast } from 'react-toastify';
 import { useNavigate } from 'react-router-dom';
+import { useTurnstile } from '../lib/useTurnstile';
 
 const Verifyemail = () => {
   const [email, setEmail] = useState('');
   const [otp, setOtp] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [resending, setResending] = useState(false);
+  const captcha = useTurnstile('otp_resend');
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -44,12 +46,13 @@ const Verifyemail = () => {
     }
     try {
       setResending(true);
-      await verificationAPI.resendOtp(email);
+      await verificationAPI.resendOtp(email, captcha.token);
       toast.success('A new OTP has been sent to your email');
     } catch (err: any) {
       const message = err?.response?.data?.message || 'Could not resend OTP';
       toast.error(message);
     } finally {
+      captcha.reset();
       setResending(false);
     }
   };
@@ -88,11 +91,12 @@ const Verifyemail = () => {
           <button
             type="button"
             onClick={handleResend}
-            disabled={resending}
-            className={`text-sm ${resending ? 'text-gray-400' : 'text-gray-600 hover:text-[#00CFFF]'} transition-colors`}
+            disabled={resending || !captcha.ready}
+            className={`text-sm ${resending || !captcha.ready ? 'text-gray-400' : 'text-gray-600 hover:text-[#00CFFF]'} transition-colors`}
           >
             {resending ? 'Resending...' : 'Resend OTP'}
           </button>
+          <div className="flex justify-center">{captcha.widget}</div>
         </div>
       </div>
     </div>

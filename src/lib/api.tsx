@@ -370,8 +370,8 @@ export const verificationAPI = {
         const response = await api.post('admin/verify-admin-mail', { email, otp });
         return response.data;
     },
-    resendOtp: async (email: string) => {
-        const response = await api.post('admin/request-new-otp', { email });
+    resendOtp: async (email: string, turnstileToken?: string) => {
+        const response = await api.post('admin/request-new-otp', { email, turnstileToken });
         return response.data;
     },
 };
