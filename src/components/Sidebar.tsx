@@ -1,7 +1,7 @@
 import { BarChart3, LogOut, MessageSquare, Package, Settings, ShoppingBasket, ShoppingCart, Tag, Truck, Users, X, Zap } from "lucide-react";
 import { toast, ToastContainer } from "react-toastify";
 import { useNavigate } from "react-router-dom";
-import { authAPI } from "../lib/api";
+import { useAuth } from "../contexts/AuthContext";
 
 interface SidebarProps {
   currentPage: string;
@@ -11,12 +11,11 @@ interface SidebarProps {
 
 export const Sidebar = ({ currentPage, onNavigate, onClose }: SidebarProps) => {
   const navigate = useNavigate();
+  const { signOut } = useAuth();
 
   const handleSignOut = async () => {
     try {
-      await authAPI.signOut();
-      localStorage.removeItem('accessToken');
-      localStorage.removeItem('user');
+      await signOut();
 
       toast.success("Signed out successfully");
       navigate('/auth');

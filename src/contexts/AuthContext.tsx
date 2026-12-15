@@ -16,16 +16,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    // Nothing is kept in localStorage: on load, the httpOnly refresh cookie (if any) is
+    // exchanged for an in-memory access token, then the profile is loaded.
     const initAuth = async () => {
-      if (tokenStorage.getAccessToken() || tokenStorage.getRefreshToken()) {
-        try {
-          // An expired access token is refreshed transparently by the API interceptor.
-          const admin = await authAPI.getProfile();
-          setAdmin(admin);
-        } catch {
-          tokenStorage.clear();
-          setAdmin(null);
-        }
+      try {
+        await authAPI.refreshToken();
+        const admin = await authAPI.getProfile();
+        setAdmin(admin);
+      } catch {
+        tokenStorage.clear();
+        setAdmin(null);
       }
       setLoading(false);
     };
@@ -34,14 +34,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signIn = async (email: string, password: string) => {
-    const { admin, token, refreshToken } = await authAPI.signIn(email, password);
-    tokenStorage.setTokens(token, refreshToken);
+    const { admin, token } = await authAPI.signIn(email, password);
+    tokenStorage.setAccessToken(token);
     setAdmin(admin);
   };
 
   const signOut = async () => {
     try {
-      // Revokes every refresh token for this admin on the server.
+      // Ends this session on the server (revokes its refresh-token family).
       await authAPI.signOut();
     } finally {
       tokenStorage.clear();

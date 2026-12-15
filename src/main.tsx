@@ -4,12 +4,15 @@ import './index.css'
 import App from './App.tsx'
 import { BrowserRouter } from 'react-router-dom'
 import { AuthProvider } from './contexts/AuthContext'
+import { ReauthProvider } from './components/ReauthDialog'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <BrowserRouter>
       <AuthProvider>
-        <App />
+        <ReauthProvider>
+          <App />
+        </ReauthProvider>
       </AuthProvider>
     </BrowserRouter>
   </StrictMode>,

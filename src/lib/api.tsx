@@ -12,26 +12,31 @@ const api = axios.create({
     },
 });
 
-// Session token storage. The access token lives 15 minutes; the refresh token (7 days)
-// is also set by the API as an httpOnly cookie, and kept here as a fallback for
-// browsers that block cross-site cookies.
-const ACCESS_TOKEN_KEY = 'authToken';
-const REFRESH_TOKEN_KEY = 'adminRefreshToken';
+// Session tokens. The access token (15 minutes) is kept in memory only, never in
+// localStorage. The refresh token is an httpOnly, SameSite=Strict cookie the browser sends
+// only to /api/admin/auth/*; JavaScript never sees it. On page load the app gets a new
+// access token from that cookie.
+let accessToken: string | null = null;
+
+// Short-lived grant from re-entering the password, required by sensitive actions.
+let reauthGrant: { token: string; expiresAt: number } | null = null;
+const currentReauthGrant = () => (reauthGrant && reauthGrant.expiresAt > Date.now() ? reauthGrant.token : null);
+
+// Keys older builds kept in localStorage; removed on load.
+['authToken', 'adminRefreshToken', 'accessToken', 'user'].forEach((key) => localStorage.removeItem(key));
 
 export const tokenStorage = {
-    getAccessToken: () => localStorage.getItem(ACCESS_TOKEN_KEY),
-    getRefreshToken: () => localStorage.getItem(REFRESH_TOKEN_KEY),
-    setTokens: (accessToken?: string, refreshToken?: string) => {
-        if (accessToken) localStorage.setItem(ACCESS_TOKEN_KEY, accessToken);
-        if (refreshToken) localStorage.setItem(REFRESH_TOKEN_KEY, refreshToken);
+    getAccessToken: () => accessToken,
+    setAccessToken: (token?: string | null) => {
+        accessToken = token || null;
     },
     clear: () => {
-        localStorage.removeItem(ACCESS_TOKEN_KEY);
-        localStorage.removeItem(REFRESH_TOKEN_KEY);
+        accessToken = null;
+        reauthGrant = null;
     },
 };
 
-// Separate client for the refresh call: no interceptors (so a failed refresh can't
+// Separate client for the cookie routes: no interceptors (so a failed refresh can't
 // trigger another refresh), and withCredentials so the httpOnly refresh cookie is sent.
 const refreshClient = axios.create({
     baseURL: API_BASE_URL,
@@ -43,20 +48,37 @@ const refreshClient = axios.create({
 
 type RefreshResponse = {
     accessToken: string;
-    refreshToken?: string;
     user: Admin;
 };
+
+/** The API answers 409 with this code when another tab rotated the refresh cookie first. */
+const REFRESH_RACE_CODE = 'REFRESH_RACE';
+/** The API answers 403 with this code when an action needs the password confirmed again. */
+export const REAUTH_REQUIRED_CODE = 'REAUTH_REQUIRED';
 
 // Concurrent 401s share one refresh request instead of each starting their own.
 let refreshInFlight: Promise<RefreshResponse> | null = null;
 
+const postRefresh = async (): Promise<RefreshResponse> => {
+    try {
+        const { data } = await refreshClient.post<RefreshResponse>('admin/auth/refresh');
+        return data;
+    } catch (error) {
+        // Another tab refreshed at the same moment; its response set the new cookie. Retry once.
+        if (axios.isAxiosError(error) && error.response?.status === 409 && error.response.data?.code === REFRESH_RACE_CODE) {
+            await new Promise((resolve) => setTimeout(resolve, 300));
+            const { data } = await refreshClient.post<RefreshResponse>('admin/auth/refresh');
+            return data;
+        }
+        throw error;
+    }
+};
+
 const refreshSession = (): Promise<RefreshResponse> => {
     if (!refreshInFlight) {
-        const refreshToken = tokenStorage.getRefreshToken();
-        refreshInFlight = refreshClient
-            .post<RefreshResponse>('admin/refresh-token', refreshToken ? { refreshToken } : {})
-            .then(({ data }) => {
-                tokenStorage.setTokens(data.accessToken, data.refreshToken);
+        refreshInFlight = postRefresh()
+            .then((data) => {
+                tokenStorage.setAccessToken(data.accessToken);
                 return data;
             })
             .finally(() => {
@@ -73,22 +95,69 @@ const redirectToLogin = () => {
     }
 };
 
-// Add auth token to requests if available
-api.interceptors.request.use((config) => {
+// The UI registers a password prompt here (ReauthProvider). It calls confirmPassword
+// itself (so a wrong password can be retried in the dialog) and resolves true once a
+// grant is stored, or false if the admin cancels.
+type PasswordPrompt = () => Promise<boolean>;
+let passwordPrompt: PasswordPrompt | null = null;
+export const registerReauthPrompt = (prompt: PasswordPrompt | null) => {
+    passwordPrompt = prompt;
+};
+
+// Confirms the password and keeps the grant in memory until shortly before it expires.
+export const confirmPassword = async (password: string) => {
+    const { data } = await refreshClient.post<{ reauthToken: string; expiresIn: number }>(
+        'admin/auth/reauth',
+        { password },
+        { headers: { Authorization: `Bearer ${tokenStorage.getAccessToken()}` } },
+    );
+    reauthGrant = { token: data.reauthToken, expiresAt: Date.now() + (data.expiresIn - 15) * 1000 };
+    return reauthGrant.token;
+};
+
+// Add auth token (and a still-valid re-auth grant) to requests
+api.interceptors.request.use(async (config) => {
+    // Right after a page load the session is being restored from the cookie; wait for it.
+    if (!tokenStorage.getAccessToken() && refreshInFlight) {
+        await refreshInFlight.catch(() => undefined);
+    }
     const token = tokenStorage.getAccessToken();
     if (token) {
         config.headers.Authorization = `Bearer ${token}`;
+    }
+    const grant = currentReauthGrant();
+    if (grant) {
+        config.headers['X-Reauth-Token'] = grant;
     }
     return config;
 });
 
 // On 401: refresh the session once and retry the request. Only if the refresh
 // itself fails is the admin sent back to /auth.
+// On 403 REAUTH_REQUIRED: ask for the password, then retry with the new grant.
 api.interceptors.response.use(
     (response) => response,
     async (error) => {
         const originalRequest = error.config;
-        const isAuthEndpoint = /admin\/(admin-login|refresh-token)/.test(originalRequest?.url || '');
+        const isAuthEndpoint = /admin\/(admin-login|auth\/)/.test(originalRequest?.url || '');
+
+        if (
+            error.response?.status === 403 &&
+            error.response.data?.code === REAUTH_REQUIRED_CODE &&
+            originalRequest &&
+            !originalRequest._reauthRetry &&
+            passwordPrompt
+        ) {
+            originalRequest._reauthRetry = true;
+            reauthGrant = null;
+            const confirmed = await passwordPrompt();
+            const grant = currentReauthGrant();
+            if (!confirmed || !grant) {
+                return Promise.reject(error);
+            }
+            originalRequest.headers['X-Reauth-Token'] = grant;
+            return api(originalRequest);
+        }
 
         if (error.response?.status !== 401 || !originalRequest || originalRequest._retry || isAuthEndpoint) {
             return Promise.reject(error);
@@ -244,7 +313,6 @@ export const authAPI = {
         return {
             admin: data.user,
             token: data.accessToken,
-            refreshToken: data.refreshToken,
         };
     },
 
@@ -253,8 +321,9 @@ export const authAPI = {
         return response.data;
     },
 
+    // Ends this admin session on the server (revokes its refresh-token family) and clears the cookie.
     signOut: async () => {
-        const response = await api.post('admin/admin-signout', {}, { withCredentials: true });
+        const response = await refreshClient.post('admin/auth/signout');
         return response.data;
     },
 
