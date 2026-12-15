@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Upload, ArrowLeft } from "lucide-react";
 import { categoriesAPI, productsAPI, subcategoriesAPI } from "../lib/api";
 import { toast } from "react-toastify";
+import { addGalleryFiles, DUPLICATE_IMAGE_MESSAGE, removeMainFromGallery } from "../lib/image-files";
 import { useNavigate, useParams } from "react-router-dom";
 
 export default function ProductEditPage() {
@@ -25,6 +26,21 @@ export default function ProductEditPage() {
   const [metaDescription, setMetaDescription] = useState("");
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imageFiles, setImageFiles] = useState<File[]>([]);
+  const handleMainImagePicked = (file: File | null) => {
+    setImageFile(file);
+    const { files, skipped } = removeMainFromGallery(imageFiles, file);
+    if (skipped) {
+      setImageFiles(files);
+      toast.info("Removed the same image from the gallery, since it is now the main image.");
+    }
+  };
+
+  const handleGalleryPicked = (picked: File[]) => {
+    const { files, skipped } = addGalleryFiles(imageFiles, picked, imageFile);
+    setImageFiles(files);
+    if (skipped) toast.info(DUPLICATE_IMAGE_MESSAGE);
+  };
+
 
   const [categories, setCategories] = useState<{ id: string; name: string }[]>([]);
   const [subcategories, setSubcategories] = useState<{ id: string; name: string }[]>([]);
@@ -354,7 +370,7 @@ export default function ProductEditPage() {
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">Main Image</label>
               <div className="flex items-center gap-3">
-                <input id="editMainImageInput" type="file" accept="image/*" onChange={(e) => setImageFile(e.target.files?.[0] || null)} className="hidden" />
+                <input id="editMainImageInput" type="file" accept="image/*" onChange={(e) => handleMainImagePicked(e.target.files?.[0] || null)} className="hidden" />
                 <button type="button" onClick={() => document.getElementById('editMainImageInput')?.click()} className="px-3 py-2 rounded-lg border border-gray-200 hover:bg-gray-50">Select image</button>
                 {imageFile && (
                   <img src={URL.createObjectURL(imageFile)} alt="preview" className="w-14 h-14 rounded-md object-cover border" />
@@ -364,8 +380,8 @@ export default function ProductEditPage() {
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">Gallery Images</label>
               <input id="editGalleryInput" type="file" accept="image/*" multiple onChange={(e) => {
-                const files = Array.from(e.target.files || []);
-                setImageFiles(prev => [...prev, ...files]);
+                handleGalleryPicked(Array.from(e.target.files || []));
+                e.target.value = "";
               }} className="hidden" />
               <div className="flex items-center gap-3 mb-3">
                 <button type="button" onClick={() => document.getElementById('editGalleryInput')?.click()} className="px-3 py-2 rounded-lg border border-gray-200 hover:bg-gray-50">Add images</button>
