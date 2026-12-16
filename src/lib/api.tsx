@@ -12,42 +12,171 @@ const api = axios.create({
     },
 });
 
-// Add auth token to requests if available
-api.interceptors.request.use((config) => {
-    const token = localStorage.getItem('authToken');
+// Session tokens. The access token (15 minutes) is kept in memory only, never in
+// localStorage. The refresh token is an httpOnly, SameSite=Strict cookie the browser sends
+// only to /api/admin/auth/*; JavaScript never sees it. On page load the app gets a new
+// access token from that cookie.
+let accessToken: string | null = null;
+
+// Short-lived grant from re-entering the password, required by sensitive actions.
+let reauthGrant: { token: string; expiresAt: number } | null = null;
+const currentReauthGrant = () => (reauthGrant && reauthGrant.expiresAt > Date.now() ? reauthGrant.token : null);
+// Kept in memory only, and dropped 15 seconds before the server would reject it.
+const storeReauthGrant = (token: string, expiresIn: number) => {
+    reauthGrant = { token, expiresAt: Date.now() + (expiresIn - 15) * 1000 };
+};
+
+// Keys older builds kept in localStorage; removed on load.
+['authToken', 'adminRefreshToken', 'accessToken', 'user'].forEach((key) => localStorage.removeItem(key));
+
+export const tokenStorage = {
+    getAccessToken: () => accessToken,
+    setAccessToken: (token?: string | null) => {
+        accessToken = token || null;
+    },
+    clear: () => {
+        accessToken = null;
+        reauthGrant = null;
+    },
+};
+
+// Separate client for the cookie routes: no interceptors (so a failed refresh can't
+// trigger another refresh), and withCredentials so the httpOnly refresh cookie is sent.
+const refreshClient = axios.create({
+    baseURL: API_BASE_URL,
+    withCredentials: true,
+    headers: {
+        'Content-Type': 'application/json',
+    },
+});
+
+type RefreshResponse = {
+    accessToken: string;
+    user: Admin;
+};
+
+/** The API answers 409 with this code when another tab rotated the refresh cookie first. */
+const REFRESH_RACE_CODE = 'REFRESH_RACE';
+/** The API answers 403 with this code when an action needs the password confirmed again. */
+export const REAUTH_REQUIRED_CODE = 'REAUTH_REQUIRED';
+
+// Concurrent 401s share one refresh request instead of each starting their own.
+let refreshInFlight: Promise<RefreshResponse> | null = null;
+
+const postRefresh = async (): Promise<RefreshResponse> => {
+    try {
+        const { data } = await refreshClient.post<RefreshResponse>('admin/auth/refresh');
+        return data;
+    } catch (error) {
+        // Another tab refreshed at the same moment; its response set the new cookie. Retry once.
+        if (axios.isAxiosError(error) && error.response?.status === 409 && error.response.data?.code === REFRESH_RACE_CODE) {
+            await new Promise((resolve) => setTimeout(resolve, 300));
+            const { data } = await refreshClient.post<RefreshResponse>('admin/auth/refresh');
+            return data;
+        }
+        throw error;
+    }
+};
+
+const refreshSession = (): Promise<RefreshResponse> => {
+    if (!refreshInFlight) {
+        refreshInFlight = postRefresh()
+            .then((data) => {
+                tokenStorage.setAccessToken(data.accessToken);
+                return data;
+            })
+            .finally(() => {
+                refreshInFlight = null;
+            });
+    }
+    return refreshInFlight;
+};
+
+const redirectToLogin = () => {
+    tokenStorage.clear();
+    if (window.location.pathname !== '/auth') {
+        window.location.href = '/auth';
+    }
+};
+
+// The UI registers a password prompt here (ReauthProvider). It calls confirmPassword
+// itself (so a wrong password can be retried in the dialog) and resolves true once a
+// grant is stored, or false if the admin cancels.
+type PasswordPrompt = () => Promise<boolean>;
+let passwordPrompt: PasswordPrompt | null = null;
+export const registerReauthPrompt = (prompt: PasswordPrompt | null) => {
+    passwordPrompt = prompt;
+};
+
+// Confirms the password and keeps the grant in memory until shortly before it expires.
+export const confirmPassword = async (password: string) => {
+    const { data } = await refreshClient.post<{ reauthToken: string; expiresIn: number }>(
+        'admin/auth/reauth',
+        { password },
+        { headers: { Authorization: `Bearer ${tokenStorage.getAccessToken()}` } },
+    );
+    storeReauthGrant(data.reauthToken, data.expiresIn);
+    return data.reauthToken;
+};
+
+// Add auth token (and a still-valid re-auth grant) to requests
+api.interceptors.request.use(async (config) => {
+    // Right after a page load the session is being restored from the cookie; wait for it.
+    if (!tokenStorage.getAccessToken() && refreshInFlight) {
+        await refreshInFlight.catch(() => undefined);
+    }
+    const token = tokenStorage.getAccessToken();
     if (token) {
         config.headers.Authorization = `Bearer ${token}`;
+    }
+    const grant = currentReauthGrant();
+    if (grant) {
+        config.headers['X-Reauth-Token'] = grant;
     }
     return config;
 });
 
-// Handle auth errors with token refresh
+// On 401: refresh the session once and retry the request. Only if the refresh
+// itself fails is the admin sent back to /auth.
+// On 403 REAUTH_REQUIRED: ask for the password, then retry with the new grant.
 api.interceptors.response.use(
     (response) => response,
     async (error) => {
         const originalRequest = error.config;
+        const isAuthEndpoint = /admin\/(admin-login|auth\/)/.test(originalRequest?.url || '');
 
-        if (error.response?.status === 401 && !originalRequest._retry) {
-            originalRequest._retry = true;
-
-            localStorage.removeItem('accessToken');
-            localStorage.removeItem('user');
-            window.location.href = '/auth';
-
-            try {
-                const refreshResponse = await authAPI.refreshToken();
-                localStorage.setItem('authToken', refreshResponse.accessToken);
-
-                originalRequest.headers.Authorization = `Bearer ${refreshResponse.accessToken}`;
-                return api(originalRequest);
-            } catch (refreshError) {
-                localStorage.removeItem('authToken');
-                window.location.href = '/';
-                return Promise.reject(refreshError);
+        if (
+            error.response?.status === 403 &&
+            error.response.data?.code === REAUTH_REQUIRED_CODE &&
+            originalRequest &&
+            !originalRequest._reauthRetry &&
+            passwordPrompt
+        ) {
+            originalRequest._reauthRetry = true;
+            reauthGrant = null;
+            const confirmed = await passwordPrompt();
+            const grant = currentReauthGrant();
+            if (!confirmed || !grant) {
+                return Promise.reject(error);
             }
+            originalRequest.headers['X-Reauth-Token'] = grant;
+            return api(originalRequest);
         }
 
-        return Promise.reject(error);
+        if (error.response?.status !== 401 || !originalRequest || originalRequest._retry || isAuthEndpoint) {
+            return Promise.reject(error);
+        }
+
+        originalRequest._retry = true;
+
+        try {
+            const { accessToken } = await refreshSession();
+            originalRequest.headers.Authorization = `Bearer ${accessToken}`;
+            return api(originalRequest);
+        } catch (refreshError) {
+            redirectToLogin();
+            return Promise.reject(refreshError);
+        }
     }
 );
 
@@ -174,18 +303,21 @@ export type LocationCity = {
 
 // Auth API
 export const authAPI = {
-    signUp: async (name: string, email: string, password: string) => {
+    // Creates another admin account. Requires the caller to be signed in as an admin;
+    // it does not sign the new admin in. The first admin is created with the backend's
+    // `npm run create-admin` script.
+    createAdmin: async (name: string, email: string, password: string) => {
         const response = await api.post('admin/admin-signup', { name, email, password });
-        const data = response.data;
-        return {
-            admin: data.user,
-            token: data.accessToken,
-        };
+        return response.data;
     },
 
     signIn: async (email: string, password: string) => {
-        const response = await api.post('admin/admin-login', { email, password });
+        const response = await api.post('admin/admin-login', { email, password }, { withCredentials: true });
         const data = response.data;
+        // Signing in counts as confirming the password for the next 5 minutes.
+        if (typeof data.reauthToken === 'string' && typeof data.reauthExpiresIn === 'number') {
+            storeReauthGrant(data.reauthToken, data.reauthExpiresIn);
+        }
         return {
             admin: data.user,
             token: data.accessToken,
@@ -197,15 +329,13 @@ export const authAPI = {
         return response.data;
     },
 
+    // Ends this admin session on the server (revokes its refresh-token family) and clears the cookie.
     signOut: async () => {
-        const response = await api.post('admin/admin-signout');
+        const response = await refreshClient.post('admin/auth/signout');
         return response.data;
     },
 
-    refreshToken: async () => {
-        const response = await api.post('admin/refresh-token');
-        return response.data;
-    },
+    refreshToken: refreshSession,
 };
 
 export const adminNotificationAPI = {
@@ -248,8 +378,8 @@ export const verificationAPI = {
         const response = await api.post('admin/verify-admin-mail', { email, otp });
         return response.data;
     },
-    resendOtp: async (email: string) => {
-        const response = await api.post('admin/request-new-otp', { email });
+    resendOtp: async (email: string, turnstileToken?: string) => {
+        const response = await api.post('admin/request-new-otp', { email, turnstileToken });
         return response.data;
     },
 };

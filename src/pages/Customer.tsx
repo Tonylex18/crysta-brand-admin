@@ -1,6 +1,6 @@
 import { Edit2, Eye, Filter, Plus, Search, RefreshCw } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { customerAPI, ordersAPI } from "../lib/api";
+import { customerAPI } from "../lib/api";
 import { toast } from "react-toastify";
 
 type Customer = {
@@ -8,10 +8,14 @@ type Customer = {
   name: string;
   email: string;
   orders: number;
-  totalSpent: number;
+  totalSpentKobo: number;
   joinDate: string;
   status: 'active' | 'inactive';
 };
+
+// Amounts come from the API in kobo.
+const formatNaira = (kobo: number) =>
+  `₦${(kobo / 100).toLocaleString("en-NG", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 export function CustomersPage() {
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -22,33 +26,18 @@ export function CustomersPage() {
     try {
       setLoading(true);
       setError(null);
-      const [usersRes, ordersRes] = await Promise.all([
-        customerAPI.getAllCustomer(),
-        ordersAPI.getAllOrders().catch(() => ({ data: [] }))
-      ]);
+      const usersRes = await customerAPI.getAllCustomer();
       const users = Array.isArray(usersRes) ? usersRes : usersRes?.data || [];
-      const orders = Array.isArray(ordersRes) ? ordersRes : ordersRes?.data || [];
 
-      // Group orders by user_id to calculate stats per customer
-      const ordersByUser: Record<string, any[]> = {};
-      orders.forEach((o: any) => {
-        const uid = o.user_id?._id || o.user_id || o.user?._id || o.user;
-        if (uid) {
-          if (!ordersByUser[uid]) ordersByUser[uid] = [];
-          ordersByUser[uid].push(o);
-        }
-      });
-
+      // Order count and total spent are computed by the API: paid, non-cancelled orders, net of refunds.
       const normalized: Customer[] = users.map((u: any) => {
-        const userOrders = ordersByUser[u._id || u.id] || [];
-        const totalSpent = userOrders.reduce((sum, o) => sum + (o.total || o.totalAmount || 0), 0);
         const joinDate = u.createdAt || u.created_at || '';
         return {
           id: u._id || u.id,
           name: u.name || 'Unknown',
           email: u.email || '',
-          orders: userOrders.length,
-          totalSpent,
+          orders: Number(u.orderCount) || 0,
+          totalSpentKobo: Number(u.totalSpentKobo) || 0,
           joinDate: joinDate ? new Date(joinDate).toISOString().split('T')[0] : '',
           status: u.isEmailVerified ? 'active' : 'inactive',
         };
@@ -74,10 +63,10 @@ export function CustomersPage() {
       if (!c.joinDate) return false;
       return new Date(c.joinDate) >= thisMonth;
     }).length;
-    const totalSpent = customers.reduce((sum, c) => sum + c.totalSpent, 0);
+    const totalSpentKobo = customers.reduce((sum, c) => sum + c.totalSpentKobo, 0);
     const totalOrders = customers.reduce((sum, c) => sum + c.orders, 0);
-    const avgOrderValue = totalOrders > 0 ? totalSpent / totalOrders : 0;
-    return { totalCustomers, activeCustomers, newThisMonth, avgOrderValue };
+    const avgOrderValueKobo = totalOrders > 0 ? Math.round(totalSpentKobo / totalOrders) : 0;
+    return { totalCustomers, activeCustomers, newThisMonth, avgOrderValueKobo };
   }, [customers]);
 
   return (
@@ -111,7 +100,7 @@ export function CustomersPage() {
         </div>
         <div className="bg-white rounded-lg p-4 shadow-sm">
           <p className="text-gray-500 text-sm mb-1">Avg. Order Value</p>
-          <p className="text-2xl font-bold text-gray-900">₦{stats.avgOrderValue.toFixed(2)}</p>
+          <p className="text-2xl font-bold text-gray-900">{formatNaira(stats.avgOrderValueKobo)}</p>
         </div>
       </div>
 
@@ -173,7 +162,7 @@ export function CustomersPage() {
                     </div>
                   </td>
                   <td className="py-4 px-4 text-gray-600">{customer.orders}</td>
-                  <td className="py-4 px-4 text-gray-900 font-medium">₦{customer.totalSpent.toFixed(2)}</td>
+                  <td className="py-4 px-4 text-gray-900 font-medium">{formatNaira(customer.totalSpentKobo)}</td>
                   <td className="py-4 px-4 text-gray-600">{customer.joinDate}</td>
                   <td className="py-4 px-4">
                     <span className={`px-3 py-1 rounded-full text-xs font-medium ${
