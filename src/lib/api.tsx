@@ -21,6 +21,10 @@ let accessToken: string | null = null;
 // Short-lived grant from re-entering the password, required by sensitive actions.
 let reauthGrant: { token: string; expiresAt: number } | null = null;
 const currentReauthGrant = () => (reauthGrant && reauthGrant.expiresAt > Date.now() ? reauthGrant.token : null);
+// Kept in memory only, and dropped 15 seconds before the server would reject it.
+const storeReauthGrant = (token: string, expiresIn: number) => {
+    reauthGrant = { token, expiresAt: Date.now() + (expiresIn - 15) * 1000 };
+};
 
 // Keys older builds kept in localStorage; removed on load.
 ['authToken', 'adminRefreshToken', 'accessToken', 'user'].forEach((key) => localStorage.removeItem(key));
@@ -111,8 +115,8 @@ export const confirmPassword = async (password: string) => {
         { password },
         { headers: { Authorization: `Bearer ${tokenStorage.getAccessToken()}` } },
     );
-    reauthGrant = { token: data.reauthToken, expiresAt: Date.now() + (data.expiresIn - 15) * 1000 };
-    return reauthGrant.token;
+    storeReauthGrant(data.reauthToken, data.expiresIn);
+    return data.reauthToken;
 };
 
 // Add auth token (and a still-valid re-auth grant) to requests
@@ -310,6 +314,10 @@ export const authAPI = {
     signIn: async (email: string, password: string) => {
         const response = await api.post('admin/admin-login', { email, password }, { withCredentials: true });
         const data = response.data;
+        // Signing in counts as confirming the password for the next 5 minutes.
+        if (typeof data.reauthToken === 'string' && typeof data.reauthExpiresIn === 'number') {
+            storeReauthGrant(data.reauthToken, data.reauthExpiresIn);
+        }
         return {
             admin: data.user,
             token: data.accessToken,
