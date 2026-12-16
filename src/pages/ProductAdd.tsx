@@ -252,7 +252,7 @@ export default function ProductAddPage() {
             <input id="featured" type="checkbox" checked={featured} onChange={(e) => setFeatured(e.target.checked)} />
             <label htmlFor="featured" className="text-sm text-gray-700">Show in featured products section</label>
           </div>
-          <p className="mt-1 text-xs text-gray-500">If unchecked, the product stays out of the featured section and appears only under new arrivals.</p>
+          <p className="mt-1 text-xs text-gray-500">If unchecked, the product stays out of the featured section. New products always appear under new arrivals.</p>
         </div>
 
         <div className="md:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-4">
