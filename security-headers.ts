@@ -6,8 +6,10 @@ import type { Plugin } from 'vite';
 // Allowed third parties, and why:
 // - Our API (VITE_BACKEND_URL): data, auth and product images.
 // - Cloudflare Turnstile: captcha on OTP resend.
+// - Cloudinary: product and category images.
 // The admin takes no payments, so Paystack is not allowed here.
 const TURNSTILE = 'https://challenges.cloudflare.com';
+const CLOUDINARY_IMAGES = 'https://res.cloudinary.com';
 
 type Env = Record<string, string | undefined>;
 
@@ -31,7 +33,7 @@ export const buildSecurityHeaders = (env: Env): Record<string, string> => {
     'script-src': ["'self'", TURNSTILE],
     // Inline styles only (React style attributes, toast styles). No inline scripts.
     'style-src': ["'self'", "'unsafe-inline'"],
-    'img-src': ["'self'", 'data:', 'blob:', api, ...extraImages],
+    'img-src': ["'self'", 'data:', 'blob:', api, CLOUDINARY_IMAGES, ...extraImages],
     'font-src': ["'self'", 'data:'],
     'connect-src': ["'self'", api],
     'frame-src': [TURNSTILE],
