@@ -34,6 +34,8 @@ export function DashboardPage(): JSX.Element {
   );
 
   const [orders, setOrders] = useState<Order[]>([]);
+  // Store-wide figures from the API (kobo): paid, non-cancelled orders, net of refunds.
+  const [summary, setSummary] = useState({ orderCount: 0, totalSpentKobo: 0, avgOrderValueKobo: 0 });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -55,6 +57,7 @@ export function DashboardPage(): JSX.Element {
           total: o.totals?.grand_total_kobo ? o.totals.grand_total_kobo / 100 : (o.total || o.totalAmount || 0),
         }));
         setOrders(normalized);
+        if (res?.summary) setSummary(res.summary);
       } catch (e: any) {
         setError(e?.response?.data?.message || e?.message || 'Failed to load orders');
       } finally {
@@ -64,12 +67,11 @@ export function DashboardPage(): JSX.Element {
     load();
   }, []);
 
-  const stats = useMemo(() => {
-    const totalOrders = orders.length;
-    const salesTotal = orders.reduce((sum, o) => sum + (o.paid ? o.total : 0), 0);
-    const avgOrder = totalOrders ? salesTotal / totalOrders : 0;
-    return { totalOrders, salesTotal, avgOrder };
-  }, [orders]);
+  const stats = useMemo(() => ({
+    totalOrders: Number(summary.orderCount) || 0,
+    salesTotal: (Number(summary.totalSpentKobo) || 0) / 100,
+    avgOrder: (Number(summary.avgOrderValueKobo) || 0) / 100,
+  }), [summary]);
 
   return (
     <div className="p-4 lg:p-8">
