@@ -1,5 +1,5 @@
-import { BarChart3, LogOut, MessageSquare, Package, Settings, ShoppingBasket, ShoppingCart, Tag, Truck, Users, X, Zap } from "lucide-react";
-import { toast, ToastContainer } from "react-toastify";
+import { BarChart3, FileText, LogOut, MessageSquare, Package, Settings, ShoppingBasket, ShoppingCart, Tag, Truck, Users, X, Zap } from "lucide-react";
+import { toast } from "react-toastify";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../contexts/AuthContext";
 
@@ -50,13 +50,12 @@ export const Sidebar = ({ currentPage, onNavigate, onClose }: SidebarProps) => {
 
   return (
     <>
-      <ToastContainer />
       <div className="h-full bg-white border-r border-gray-200 flex flex-col">
         <div className="p-6 border-b border-gray-200">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <ShoppingCart className="w-8 h-8 text-gray-700" />
-              <span className="text-xl font-bold text-gray-900">Crysta</span>
+              <span className="text-xl font-bold text-gray-900">enewa_collection</span>
             </div>
             {onClose && (
               <button onClick={onClose} className="lg:hidden">
@@ -78,6 +77,7 @@ export const Sidebar = ({ currentPage, onNavigate, onClose }: SidebarProps) => {
               <MenuItem icon={Truck} label="Shipping" page="shipping" />
               <MenuItem icon={Zap} label="Flash Sales" page="flash-sales" />
               <MenuItem icon={Tag} label="Coupons" page="coupons" />
+              <MenuItem icon={FileText} label="Content" page="content" />
               <MenuItem icon={MessageSquare} label="Chats" page="chats" />
             </div>
           </div>
