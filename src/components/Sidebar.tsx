@@ -1,5 +1,5 @@
 import { BarChart3, FileText, LogOut, MessageSquare, Package, Settings, ShoppingBasket, ShoppingCart, Tag, Truck, Users, X, Zap } from "lucide-react";
-import { toast, ToastContainer } from "react-toastify";
+import { toast } from "react-toastify";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../contexts/AuthContext";
 
@@ -50,7 +50,6 @@ export const Sidebar = ({ currentPage, onNavigate, onClose }: SidebarProps) => {
 
   return (
     <>
-      <ToastContainer />
       <div className="h-full bg-white border-r border-gray-200 flex flex-col">
         <div className="p-6 border-b border-gray-200">
           <div className="flex items-center justify-between">
