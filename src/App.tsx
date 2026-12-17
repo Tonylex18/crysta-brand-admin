@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { lazy, Suspense, useMemo, useState } from "react";
 import { useAuth } from "./contexts/AuthContext";
 import { Routes, Route, Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
 import { DashboardPage } from "./pages/Dashboard";
@@ -20,6 +20,9 @@ import ShippingPricing from "./pages/ShippingPricing";
 import FlashSalesPage from "./pages/FlashSales";
 import { ToastContainer } from "react-toastify";
 import 'react-toastify/dist/ReactToastify.css';
+
+// Loaded on demand: the rich-text editor is large and only needed in Content.
+const ContentManager = lazy(() => import("./pages/content/ContentManager"));
 
 function ProtectedLayout() {
   const { admin } = useAuth();
@@ -74,6 +77,14 @@ function ProtectedLayout() {
             <Route path="orders" element={<OrdersPage />} />
             <Route path="shipping" element={<ShippingPricing />} />
             <Route path="flash-sales" element={<FlashSalesPage />} />
+            <Route
+              path="content"
+              element={
+                <Suspense fallback={<p className="p-8 text-sm text-gray-500">Loading…</p>}>
+                  <ContentManager />
+                </Suspense>
+              }
+            />
             <Route path="settings" element={<SettingsPage />} />
             <Route path="coupons" element={<Coupon />} />
             <Route path="chats" element={<Chats />} />

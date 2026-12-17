@@ -623,3 +623,121 @@ export function resolveImageUrl(path?: string | null): string {
     const origin = base.replace(/\/api$/, '');
     return `${origin}/${String(path).replace(/^\/+/, '')}`;
 }
+
+// ---- Content manager -------------------------------------------------------------------------
+// Rich text is cleaned by the server on save; the admin only ever renders what the server
+// returns (see components/ServerHtml.tsx), never the editor's own output.
+
+export type ContentStatus = 'DRAFT' | 'PUBLISHED';
+export type SettingKey = 'store' | 'contact' | 'announcement' | 'notices' | 'footer' | 'social' | 'faqPage' | 'aboutPage';
+export type HomeSectionType =
+    | 'HERO' | 'FEATURES' | 'TOP_RATED' | 'PRODUCTS' | 'FLASH_SALE' | 'NEW_ARRIVALS' | 'BANNER' | 'COLLECTIONS' | 'BRAND_STORY';
+
+export type ContentSetting = {
+    key: SettingKey;
+    draft: Record<string, unknown> | null;
+    published: Record<string, unknown> | null;
+    publishedAt: string | null;
+    updatedAt: string | null;
+    hasUnpublishedChanges: boolean;
+};
+
+export type ContentPageSummary = {
+    id: string;
+    slug: string;
+    title: string;
+    status: ContentStatus;
+    publishedAt: string | null;
+    updatedAt: string;
+    hasUnpublishedChanges: boolean;
+};
+export type ContentPageDetail = ContentPageSummary & { body: string; publishedBody: string | null };
+
+export type FaqItem = {
+    id: string;
+    question: string;
+    /** Server-sanitised HTML. */
+    answer: string;
+    publishedQuestion: string | null;
+    publishedAnswer: string | null;
+    order: number;
+    status: ContentStatus;
+    publishedAt: string | null;
+    updatedAt: string;
+    hasUnpublishedChanges: boolean;
+};
+
+export type HomeSection = {
+    id: string;
+    type: HomeSectionType;
+    order: number;
+    visible: boolean;
+    config: Record<string, unknown>;
+    publishedConfig: Record<string, unknown> | null;
+    status: ContentStatus;
+    publishedAt: string | null;
+    updatedAt: string;
+    hasUnpublishedChanges: boolean;
+};
+
+export type ContentAuditEntry = {
+    id: string;
+    actorEmail: string;
+    action: string;
+    entityType: string;
+    entityId: string;
+    details: Record<string, unknown> | null;
+    createdAt: string;
+};
+
+/** Field messages from a 400 response ({ "columns.0.title": "Required" }), if any. */
+export const contentFieldErrors = (error: unknown): Record<string, string> => {
+    if (axios.isAxiosError(error) && error.response?.status === 400 && error.response.data?.fields) {
+        return error.response.data.fields as Record<string, string>;
+    }
+    return {};
+};
+
+export const contentAPI = {
+    listSettings: async (): Promise<ContentSetting[]> => (await api.get('admin/content/settings')).data.data,
+    saveSetting: async (key: SettingKey, value: unknown): Promise<{ key: SettingKey; draft: Record<string, unknown>; updatedAt: string }> =>
+        (await api.put(`admin/content/settings/${key}`, { value })).data.data,
+    publishSetting: async (key: SettingKey) => (await api.post(`admin/content/settings/${key}/publish`)).data.data,
+
+    listPages: async (): Promise<ContentPageSummary[]> => (await api.get('admin/content/pages')).data.data,
+    getPage: async (id: string): Promise<ContentPageDetail> => (await api.get(`admin/content/pages/${id}`)).data.data,
+    createPage: async (input: { slug: string; title: string; body: string }): Promise<ContentPageSummary> =>
+        (await api.post('admin/content/pages', input)).data.data,
+    updatePage: async (id: string, input: { title: string; body: string }): Promise<ContentPageSummary> =>
+        (await api.put(`admin/content/pages/${id}`, input)).data.data,
+    publishPage: async (id: string) => (await api.post(`admin/content/pages/${id}/publish`)).data.data,
+    unpublishPage: async (id: string) => (await api.post(`admin/content/pages/${id}/unpublish`)).data.data,
+    deletePage: async (id: string) => (await api.delete(`admin/content/pages/${id}`)).data,
+
+    listFaqs: async (): Promise<FaqItem[]> => (await api.get('admin/content/faqs')).data.data,
+    createFaq: async (input: { question: string; answer: string }): Promise<FaqItem> => (await api.post('admin/content/faqs', input)).data.data,
+    updateFaq: async (id: string, input: { question: string; answer: string }): Promise<FaqItem> =>
+        (await api.put(`admin/content/faqs/${id}`, input)).data.data,
+    publishFaq: async (id: string): Promise<FaqItem> => (await api.post(`admin/content/faqs/${id}/publish`)).data.data,
+    unpublishFaq: async (id: string): Promise<FaqItem> => (await api.post(`admin/content/faqs/${id}/unpublish`)).data.data,
+    deleteFaq: async (id: string) => (await api.delete(`admin/content/faqs/${id}`)).data,
+    reorderFaqs: async (ids: string[]) => (await api.put('admin/content/faqs/order', { ids })).data,
+
+    listSections: async (): Promise<HomeSection[]> => (await api.get('admin/content/home-sections')).data.data,
+    saveSection: async (id: string, config: unknown): Promise<HomeSection> =>
+        (await api.put(`admin/content/home-sections/${id}`, { config })).data.data,
+    publishSection: async (id: string): Promise<HomeSection> => (await api.post(`admin/content/home-sections/${id}/publish`)).data.data,
+    setSectionVisibility: async (id: string, visible: boolean): Promise<HomeSection> =>
+        (await api.patch(`admin/content/home-sections/${id}/visibility`, { visible })).data.data,
+    reorderSections: async (ids: string[]) => (await api.put('admin/content/home-sections/order', { ids })).data,
+
+    uploadImage: async (file: File): Promise<string> => {
+        const form = new FormData();
+        form.append('image', file);
+        const response = await api.post('admin/content/images', form, { headers: { 'Content-Type': 'multipart/form-data' } });
+        return response.data.data.url;
+    },
+    previewToken: async (): Promise<{ token: string; expiresIn: number }> => (await api.post('admin/content/preview-token')).data.data,
+    audit: async (page = 1): Promise<{ items: ContentAuditEntry[]; total: number; page: number; pageSize: number }> =>
+        (await api.get('admin/content/audit', { params: { page } })).data.data,
+};
