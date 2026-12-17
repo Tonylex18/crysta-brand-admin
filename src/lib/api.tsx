@@ -631,7 +631,8 @@ export function resolveImageUrl(path?: string | null): string {
 export type ContentStatus = 'DRAFT' | 'PUBLISHED';
 export type SettingKey = 'store' | 'contact' | 'announcement' | 'notices' | 'footer' | 'social' | 'faqPage' | 'aboutPage';
 export type HomeSectionType =
-    | 'HERO' | 'FEATURES' | 'TOP_RATED' | 'PRODUCTS' | 'FLASH_SALE' | 'NEW_ARRIVALS' | 'BANNER' | 'COLLECTIONS' | 'BRAND_STORY';
+    | 'HERO' | 'FEATURES' | 'TOP_RATED' | 'PRODUCTS' | 'FLASH_SALE' | 'NEW_ARRIVALS' | 'BANNER' | 'COLLECTIONS' | 'BRAND_STORY'
+    | 'BASED_ON_SEARCH' | 'RECOMMENDED';
 
 export type ContentSetting = {
     key: SettingKey;
