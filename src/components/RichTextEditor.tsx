@@ -32,6 +32,19 @@ import { contentAPI } from "../lib/api";
 const isAllowedLink = (value: string) =>
   (value.startsWith("/") && !value.startsWith("//")) || /^https:\/\//i.test(value) || /^(mailto|tel):/i.test(value);
 
+// Only images uploaded through the content manager (our Cloudinary crysta/content folder).
+// Anything else pasted in is dropped while editing, so the admin's browser never loads an
+// outside image (which would reveal the admin's IP to that site). The server applies its own,
+// stricter check on save.
+const isContentImage = (src: string) =>
+  /^https:\/\/res\.cloudinary\.com\/[^/]+\/image\/upload\/(?:v[0-9]+\/)?crysta\/content\/[^/?#]+$/.test(src);
+
+const ContentImage = Image.extend({
+  parseHTML() {
+    return [{ tag: "img[src]", getAttrs: (element) => (isContentImage((element as HTMLElement).getAttribute("src") ?? "") ? null : false) }];
+  },
+});
+
 type Props = {
   initialHtml: string;
   onChange: (html: string) => void;
@@ -57,7 +70,7 @@ export function RichTextEditor({ initialHtml, onChange, label, describedBy }: Pr
           HTMLAttributes: { rel: null, target: null },
         },
       }),
-      Image.configure({ inline: false, allowBase64: false }),
+      ContentImage.configure({ inline: false, allowBase64: false }),
     ],
     content: initialHtml,
     editorProps: {
