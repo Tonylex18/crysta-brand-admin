@@ -55,7 +55,7 @@ export const Sidebar = ({ currentPage, onNavigate, onClose }: SidebarProps) => {
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <ShoppingCart className="w-8 h-8 text-gray-700" />
-              <span className="text-xl font-bold text-gray-900">Crysta</span>
+              <span className="text-xl font-bold text-gray-900">enewa_collection</span>
             </div>
             {onClose && (
               <button onClick={onClose} className="lg:hidden">

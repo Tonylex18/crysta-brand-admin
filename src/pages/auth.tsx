@@ -19,7 +19,7 @@ export default function Auth({ onClose }: AuthModalProps) {
       <div className="bg-white rounded-2xl shadow-xl max-w-md w-full p-8">
         <div className="text-center">
           <h2 className="text-3xl font-bold mb-4 text-[#00CFFF]">
-            Sign In to Crysta
+            Sign In to enewa_collection
           </h2>
           <p className="text-gray-600 mb-8">
             Enter your credentials to access your account.
