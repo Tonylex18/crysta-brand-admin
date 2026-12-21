@@ -34,7 +34,7 @@ export default function ChartCard({
           </h3>
           {subtitle && <p className="mt-0.5 text-xs text-gray-500">{subtitle}</p>}
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {actions}
           {!empty && (
             <button

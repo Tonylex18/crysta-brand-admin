@@ -1,38 +1,15 @@
 import { useState } from 'react';
-import { Area, AreaChart, Bar, BarChart, CartesianGrid, LabelList, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import type { DashboardOverview } from '../../lib/api';
 import ChartCard from './ChartCard';
+import { RankedBars, Segmented, TooltipBox, type Ranked } from './ChartParts';
+import { AXIS, GRID, SERIES, TICK } from './chartTheme';
 import { formatCount, formatDay, formatNaira, statusLabel } from './format';
-
-// Chart styling: one series hue (validated against the white card), hairline grid, recessive
-// axes, secondary ink for all text. Every chart has a table view in its card.
-const SERIES = '#257de0';
-const GRID = '#e7e7e7';
-const AXIS = '#c2c2c2';
-const INK = '#191919';
-const INK_2 = '#666666';
-const TICK = { fill: INK_2, fontSize: 12 };
 
 const nairaAxis = new Intl.NumberFormat('en-NG', { style: 'currency', currency: 'NGN', notation: 'compact', maximumFractionDigits: 1 });
 const axisNaira = (kobo: number) => nairaAxis.format(kobo / 100);
-const truncate = (text: string, max = 22) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
 type DayPoint = DashboardOverview['daily'][number];
-
-function TooltipBox({ title, rows }: { title: string; rows: Array<{ label: string; value: string }> }) {
-  return (
-    <div className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm shadow-md">
-      <p className="mb-1 text-xs text-gray-500">{title}</p>
-      {rows.map((row) => (
-        <p key={row.label} className="flex items-center gap-2">
-          <span className="inline-block h-0.5 w-3 rounded" style={{ background: SERIES }} aria-hidden="true" />
-          <span className="font-semibold text-gray-900">{row.value}</span>
-          <span className="text-gray-500">{row.label}</span>
-        </p>
-      ))}
-    </div>
-  );
-}
 
 // Both daily charts show the whole day in the tooltip: revenue and orders.
 function DayTooltip({ active, payload }: { active?: boolean; payload?: Array<{ payload: DayPoint }> }) {
@@ -49,34 +26,8 @@ function DayTooltip({ active, payload }: { active?: boolean; payload?: Array<{ p
   );
 }
 
-type Ranked = { label: string; value: number; detail?: string };
-
 /** ₦180,000: one style for every bar end (tooltips and tables keep the kobo). */
 const formatNairaWhole = (kobo: number) => formatNaira(Math.round(kobo / 100) * 100);
-
-function RankedTooltip({ active, payload, format }: { active?: boolean; payload?: Array<{ payload: Ranked }>; format: (value: number) => string }) {
-  const row = active ? payload?.[0]?.payload : undefined;
-  if (!row) return null;
-  return <TooltipBox title={row.label} rows={[{ label: row.detail ?? '', value: format(row.value) }]} />;
-}
-
-/** Horizontal bars on one baseline, one hue, the value at each bar's end. */
-function RankedBars({ rows, format, label }: { rows: Ranked[]; format: (value: number) => string; label: string }) {
-  return (
-    <div role="img" aria-label={`${label}: ${rows.map((row) => `${row.label} ${format(row.value)}`).join(', ')}`}>
-      <ResponsiveContainer width="100%" height={rows.length * 36 + 8}>
-        <BarChart layout="vertical" data={rows} margin={{ top: 0, right: 96, bottom: 0, left: 0 }} barCategoryGap={8}>
-          <XAxis type="number" hide domain={[0, 'dataMax']} />
-          <YAxis type="category" dataKey="label" width={140} tickLine={false} axisLine={{ stroke: AXIS }} tick={{ fill: INK, fontSize: 12 }} tickFormatter={(value: string) => truncate(value)} />
-          <Tooltip cursor={{ fill: 'rgba(11,11,11,0.04)' }} content={<RankedTooltip format={format} />} />
-          <Bar dataKey="value" fill={SERIES} radius={[0, 4, 4, 0]} barSize={20} isAnimationActive={false}>
-            <LabelList dataKey="value" position="right" fill={INK_2} fontSize={12} formatter={(value) => format(Number(value))} />
-          </Bar>
-        </BarChart>
-      </ResponsiveContainer>
-    </div>
-  );
-}
 
 export default function DashboardCharts({ overview }: { overview: DashboardOverview }) {
   const [productMetric, setProductMetric] = useState<'units' | 'revenue'>('units');
@@ -97,17 +48,6 @@ export default function DashboardCharts({ overview }: { overview: DashboardOverv
       : { label: row.name, value: row.revenueKobo, detail: `item sales, ${formatCount(row.units)} sold` },
   );
   const productFormat = productMetric === 'units' ? formatCount : formatNairaWhole;
-
-  const switchButton = (metric: 'units' | 'revenue', text: string) => (
-    <button
-      type="button"
-      aria-pressed={productMetric === metric}
-      onClick={() => setProductMetric(metric)}
-      className={`px-3 py-1.5 text-xs font-medium ${productMetric === metric ? 'bg-gray-900 text-white' : 'bg-white text-gray-700 hover:bg-gray-50'}`}
-    >
-      {text}
-    </button>
-  );
 
   return (
     <div className="space-y-6">
@@ -175,10 +115,15 @@ export default function DashboardCharts({ overview }: { overview: DashboardOverv
         title="Top products"
         subtitle={productMetric === 'units' ? 'Top 10 by units sold' : 'Top 10 by item sales'}
         actions={
-          <div className="inline-flex overflow-hidden rounded-lg border border-gray-200" role="group" aria-label="Rank products by">
-            {switchButton('units', 'Units')}
-            {switchButton('revenue', 'Item sales')}
-          </div>
+          <Segmented
+            label="Rank products by"
+            value={productMetric}
+            onChange={setProductMetric}
+            options={[
+              { value: 'units', text: 'Units' },
+              { value: 'revenue', text: 'Item sales' },
+            ]}
+          />
         }
         table={{ columns: ['Product', 'Sold', 'Item sales'], rows: products.map((row) => [row.name, formatCount(row.units), formatNaira(row.revenueKobo)]) }}
         empty={productRows.length === 0 ? 'No sales in this period.' : null}

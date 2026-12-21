@@ -1,7 +1,7 @@
 import { AlertTriangle, PackageX } from 'lucide-react';
 import type { JSX } from 'react';
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { insightsAPI, type DashboardOverview, type OverviewOrder } from '../lib/api';
 import DateRangeBar from '../components/dashboard/DateRangeBar';
 import { presetRange, type DateRange } from '../components/dashboard/range';
@@ -10,6 +10,13 @@ import { formatCount, formatDateTime, formatDay, formatNaira, formatNairaShort, 
 
 // The charts library is loaded separately, so the figures and lists show without waiting for it.
 const DashboardCharts = lazy(() => import('../components/dashboard/DashboardCharts'));
+const ShopperActivity = lazy(() => import('../components/dashboard/ShopperActivity'));
+
+type Tab = 'overview' | 'activity';
+const TABS: Array<{ id: Tab; label: string }> = [
+  { id: 'overview', label: 'Overview' },
+  { id: 'activity', label: 'Shopper activity' },
+];
 
 type ApiError = { response?: { data?: { message?: string } } };
 
@@ -67,8 +74,8 @@ function AttentionGroup({ title, hint, group, orderLink }: { title: string; hint
   );
 }
 
-export function DashboardPage(): JSX.Element {
-  const { adminId = 'me' } = useParams();
+/** Sales, orders, stock and the lists that need action, for a chosen range. */
+function OverviewTab({ adminId }: { adminId: string }): JSX.Element {
   const [range, setRange] = useState<DateRange>(() => presetRange('30d'));
   const [overview, setOverview] = useState<DashboardOverview | null>(null);
   const [loading, setLoading] = useState(true);
@@ -96,8 +103,7 @@ export function DashboardPage(): JSX.Element {
   const orderLink = (id: string) => `/admin/${adminId}/orders?order=${encodeURIComponent(id)}`;
 
   return (
-    <div className="p-4 lg:p-8">
-      <h1 className="mb-6 text-2xl font-bold text-gray-900">Dashboard</h1>
+    <>
       <DateRangeBar value={range} onChange={setRange} busy={loading} />
 
       {error && (
@@ -228,6 +234,70 @@ export function DashboardPage(): JSX.Element {
           </section>
         </div>
       )}
+    </>
+  );
+}
+
+export function DashboardPage(): JSX.Element {
+  const { adminId = 'me' } = useParams();
+  const [params, setParams] = useSearchParams();
+  const tab: Tab = params.get('tab') === 'activity' ? 'activity' : 'overview';
+  // Shopper activity loads on its first visit, then stays, so switching back and forth is instant.
+  const [activityOpened, setActivityOpened] = useState(tab === 'activity');
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  const select = (next: Tab) => {
+    if (next === 'activity') setActivityOpened(true);
+    setParams(next === 'overview' ? {} : { tab: next }, { replace: true });
+  };
+
+  // Left / right arrows move between tabs (the usual tab pattern), Home / End to the ends.
+  const onTabKey = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const last = TABS.length - 1;
+    const target = { ArrowRight: index === last ? 0 : index + 1, ArrowLeft: index === 0 ? last : index - 1, Home: 0, End: last }[event.key];
+    if (target === undefined) return;
+    event.preventDefault();
+    select(TABS[target].id);
+    tabRefs.current[target]?.focus();
+  };
+
+  return (
+    <div className="p-4 lg:p-8">
+      <h1 className="mb-4 text-2xl font-bold text-gray-900">Dashboard</h1>
+      <div role="tablist" aria-label="Dashboard views" className="mb-6 flex gap-6 border-b border-gray-200">
+        {TABS.map((item, index) => (
+          <button
+            key={item.id}
+            ref={(element) => {
+              tabRefs.current[index] = element;
+            }}
+            type="button"
+            role="tab"
+            id={`dashboard-tab-${item.id}`}
+            aria-selected={tab === item.id}
+            aria-controls={`dashboard-panel-${item.id}`}
+            tabIndex={tab === item.id ? 0 : -1}
+            onClick={() => select(item.id)}
+            onKeyDown={(event) => onTabKey(event, index)}
+            className={`-mb-px border-b-2 px-1 pb-3 text-sm font-semibold transition-colors ${
+              tab === item.id ? 'border-gray-900 text-gray-900' : 'border-transparent text-gray-500 hover:text-gray-800'
+            }`}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+
+      <div role="tabpanel" id="dashboard-panel-overview" aria-labelledby="dashboard-tab-overview" hidden={tab !== 'overview'}>
+        <OverviewTab adminId={adminId} />
+      </div>
+      <div role="tabpanel" id="dashboard-panel-activity" aria-labelledby="dashboard-tab-activity" hidden={tab !== 'activity'}>
+        {(activityOpened || tab === 'activity') && (
+          <Suspense fallback={<div className="h-72 animate-pulse rounded-lg bg-white shadow-sm" aria-hidden="true" />}>
+            <ShopperActivity />
+          </Suspense>
+        )}
+      </div>
     </div>
   );
 }

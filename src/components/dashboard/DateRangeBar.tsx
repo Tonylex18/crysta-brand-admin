@@ -1,5 +1,6 @@
 import { Check } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
+import { pillButton as presetButton } from './chartTheme';
 import { lagosToday } from './format';
 import { MAX_RANGE_DAYS, PRESETS, presetRange, type DateRange } from './range';
 
@@ -23,11 +24,6 @@ export default function DateRangeBar({ value, onChange, busy }: { value: DateRan
     setError(null);
     onChange({ preset: 'custom', from, to });
   };
-
-  const presetButton = (active: boolean) =>
-    `inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
-      active ? 'bg-gray-900 text-white' : 'bg-white text-gray-700 border border-gray-200 hover:bg-gray-50'
-    }`;
 
   return (
     <div className="mb-6 space-y-3" aria-busy={busy || undefined}>
