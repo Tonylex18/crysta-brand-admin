@@ -91,7 +91,6 @@ function ProtectedLayout() {
             <Route path="*" element={<Navigate to="dashboard" replace />} />
           </Routes>
         </main>
-        <ToastContainer position="top-right" autoClose={3000} hideProgressBar={false} newestOnTop closeOnClick rtl={false} pauseOnFocusLoss draggable pauseOnHover theme="light" />
       </div>
     </div>
   );
@@ -109,7 +108,11 @@ export default function App() {
     );
   }
 
+  // One toast container for every page, so notices raised on the sign-in page
+  // (and carried across the redirect to the dashboard) are shown.
   return (
+    <>
+    <ToastContainer position="top-right" autoClose={3000} hideProgressBar={false} newestOnTop closeOnClick rtl={false} pauseOnFocusLoss draggable pauseOnHover theme="light" />
     <Routes>
       <Route path="/" element={<Navigate to="/auth" replace />} />
       <Route path="/auth" element={<AuthPage />} />
@@ -121,5 +124,6 @@ export default function App() {
       />
       <Route path="*" element={<Navigate to="/auth" replace />} />
     </Routes>
+    </>
   );
 }

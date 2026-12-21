@@ -1,11 +1,14 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import { authAPI, tokenStorage, type Admin } from '../lib/api';
+import { authAPI, tokenStorage, type Admin, type TwoFactorChallenge } from '../lib/api';
 
 type AuthContextType = {
   admin: Admin | null;
   loading: boolean;
-  signIn: (email: string, password: string) => Promise<void>;
+  /** The password step: returns the challenge for the second step (there is no session yet). */
+  signIn: (email: string, password: string) => Promise<TwoFactorChallenge>;
+  /** Called once the second step returns a session. */
+  completeSignIn: (session: { admin: Admin; token: string }) => void;
   signOut: () => Promise<void>;
 };
 
@@ -33,8 +36,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     initAuth();
   }, []);
 
-  const signIn = async (email: string, password: string) => {
-    const { admin, token } = await authAPI.signIn(email, password);
+  const signIn = (email: string, password: string) => authAPI.signIn(email, password);
+
+  const completeSignIn = ({ admin, token }: { admin: Admin; token: string }) => {
     tokenStorage.setAccessToken(token);
     setAdmin(admin);
   };
@@ -50,7 +54,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ admin, loading, signIn, signOut }}>
+    <AuthContext.Provider value={{ admin, loading, signIn, completeSignIn, signOut }}>
       {children}
     </AuthContext.Provider>
   );

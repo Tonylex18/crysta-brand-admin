@@ -143,7 +143,9 @@ api.interceptors.response.use(
     (response) => response,
     async (error) => {
         const originalRequest = error.config;
-        const isAuthEndpoint = /admin\/(admin-login|auth\/)/.test(originalRequest?.url || '');
+        // Includes the two-step sign-in routes: a wrong code is a 401 that must not be retried
+        // (a retry would count as a second wrong code toward the lockout).
+        const isAuthEndpoint = /admin\/(admin-login|auth\/|2fa)/.test(originalRequest?.url || '');
 
         if (
             error.response?.status === 403 &&
@@ -301,6 +303,16 @@ export type LocationCity = {
     state_id: string;
 };
 
+export type TwoFactorChallenge = { mode: 'required' | 'setup'; challengeToken: string };
+
+/** After both steps: the session. Signing in counts as confirming the password for the next 5 minutes. */
+const startSession = (data: { user: Admin; accessToken: string; reauthToken?: string; reauthExpiresIn?: number }) => {
+    if (typeof data.reauthToken === 'string' && typeof data.reauthExpiresIn === 'number') {
+        storeReauthGrant(data.reauthToken, data.reauthExpiresIn);
+    }
+    return { admin: data.user, token: data.accessToken };
+};
+
 // Auth API
 export const authAPI = {
     // Creates another admin account. Requires the caller to be signed in as an admin;
@@ -311,17 +323,42 @@ export const authAPI = {
         return response.data;
     },
 
-    signIn: async (email: string, password: string) => {
+    /**
+     * Step 1: the password. It never starts a session on its own: the admin gets a short-lived
+     * challenge for the second step, either a code (`required`) or setting it up (`setup`).
+     */
+    signIn: async (email: string, password: string): Promise<TwoFactorChallenge> => {
         const response = await api.post('admin/admin-login', { email, password }, { withCredentials: true });
-        const data = response.data;
-        // Signing in counts as confirming the password for the next 5 minutes.
-        if (typeof data.reauthToken === 'string' && typeof data.reauthExpiresIn === 'number') {
-            storeReauthGrant(data.reauthToken, data.reauthExpiresIn);
-        }
-        return {
-            admin: data.user,
-            token: data.accessToken,
-        };
+        return { mode: response.data.twoFactor, challengeToken: response.data.challengeToken };
+    },
+
+    /** Set-up: a new secret for the authenticator app. */
+    startTwoFactorSetup: async (challengeToken: string): Promise<{ secret: string; otpauthUri: string }> => {
+        const response = await api.post('admin/auth/2fa/setup', { challengeToken });
+        return response.data;
+    },
+
+    /** Set-up: confirms with a code, turns two-step sign-in on and signs in. Recovery codes are returned only here. */
+    enableTwoFactor: async (challengeToken: string, code: string) => {
+        const response = await api.post('admin/auth/2fa/enable', { challengeToken, code }, { withCredentials: true });
+        return { ...startSession(response.data), recoveryCodes: response.data.recoveryCodes as string[] };
+    },
+
+    /** Step 2: a code from the authenticator, or one recovery code. */
+    verifyTwoFactor: async (challengeToken: string, answer: { code: string } | { recoveryCode: string }) => {
+        const response = await api.post('admin/auth/2fa/verify', { challengeToken, ...answer }, { withCredentials: true });
+        return { ...startSession(response.data), recoveryCodesLeft: response.data.recoveryCodesLeft as number | undefined };
+    },
+
+    getTwoFactorStatus: async (): Promise<{ enabled: boolean; enabledAt: string | null; recoveryCodesLeft: number }> => {
+        const response = await api.get('admin/2fa');
+        return response.data.data;
+    },
+
+    /** A new set of recovery codes (the old ones stop working). Needs the password re-check and a current code. */
+    regenerateRecoveryCodes: async (code: string): Promise<string[]> => {
+        const response = await api.post('admin/2fa/recovery-codes', { code });
+        return response.data.recoveryCodes;
     },
 
     getProfile: async () => {
