@@ -18,13 +18,18 @@ const api = axios.create({
 // access token from that cookie.
 let accessToken: string | null = null;
 
-// Short-lived grant from re-entering the password, required by sensitive actions.
-let reauthGrant: { token: string; expiresAt: number } | null = null;
-const currentReauthGrant = () => (reauthGrant && reauthGrant.expiresAt > Date.now() ? reauthGrant.token : null);
-// Kept in memory only, and dropped 15 seconds before the server would reject it.
-const storeReauthGrant = (token: string, expiresIn: number) => {
-    reauthGrant = { token, expiresAt: Date.now() + (expiresIn - 15) * 1000 };
+// Sensitive actions need the password confirmed in this session within the last 5 minutes.
+// The server keeps that time on the session and decides on every request (so a reload inside
+// the window doesn't ask again); it reports the end of the window as reauthUntil (sign-in,
+// /auth/reauth and the profile, which is read on every page load). Kept here for reference only:
+// nothing the app sends can extend it.
+let reauthUntil: number | null = null;
+const noteReauthUntil = (value: unknown) => {
+    const time = typeof value === 'string' ? Date.parse(value) : NaN;
+    reauthUntil = Number.isFinite(time) ? time : null;
 };
+/** When this session's password check ends (ms since epoch), or null if it isn't confirmed. */
+export const passwordConfirmedUntil = () => (reauthUntil && reauthUntil > Date.now() ? reauthUntil : null);
 
 // Keys older builds kept in localStorage; removed on load.
 ['authToken', 'adminRefreshToken', 'accessToken', 'user'].forEach((key) => localStorage.removeItem(key));
@@ -36,7 +41,7 @@ export const tokenStorage = {
     },
     clear: () => {
         accessToken = null;
-        reauthGrant = null;
+        reauthUntil = null;
     },
 };
 
@@ -100,26 +105,25 @@ const redirectToLogin = () => {
 };
 
 // The UI registers a password prompt here (ReauthProvider). It calls confirmPassword
-// itself (so a wrong password can be retried in the dialog) and resolves true once a
-// grant is stored, or false if the admin cancels.
+// itself (so a wrong password can be retried in the dialog) and resolves true once the
+// password is confirmed, or false if the admin cancels.
 type PasswordPrompt = () => Promise<boolean>;
 let passwordPrompt: PasswordPrompt | null = null;
 export const registerReauthPrompt = (prompt: PasswordPrompt | null) => {
     passwordPrompt = prompt;
 };
 
-// Confirms the password and keeps the grant in memory until shortly before it expires.
+// Confirms the password: the server marks this session confirmed for the next 5 minutes.
 export const confirmPassword = async (password: string) => {
-    const { data } = await refreshClient.post<{ reauthToken: string; expiresIn: number }>(
+    const { data } = await refreshClient.post<{ reauthUntil: string }>(
         'admin/auth/reauth',
         { password },
         { headers: { Authorization: `Bearer ${tokenStorage.getAccessToken()}` } },
     );
-    storeReauthGrant(data.reauthToken, data.expiresIn);
-    return data.reauthToken;
+    noteReauthUntil(data.reauthUntil);
 };
 
-// Add auth token (and a still-valid re-auth grant) to requests
+// Add the auth token to requests
 api.interceptors.request.use(async (config) => {
     // Right after a page load the session is being restored from the cookie; wait for it.
     if (!tokenStorage.getAccessToken() && refreshInFlight) {
@@ -129,16 +133,13 @@ api.interceptors.request.use(async (config) => {
     if (token) {
         config.headers.Authorization = `Bearer ${token}`;
     }
-    const grant = currentReauthGrant();
-    if (grant) {
-        config.headers['X-Reauth-Token'] = grant;
-    }
     return config;
 });
 
 // On 401: refresh the session once and retry the request. Only if the refresh
 // itself fails is the admin sent back to /auth.
-// On 403 REAUTH_REQUIRED: ask for the password, then retry with the new grant.
+// On 403 REAUTH_REQUIRED (no password check in this session in the last 5 minutes): ask for
+// the password, then retry once.
 api.interceptors.response.use(
     (response) => response,
     async (error) => {
@@ -155,13 +156,11 @@ api.interceptors.response.use(
             passwordPrompt
         ) {
             originalRequest._reauthRetry = true;
-            reauthGrant = null;
+            reauthUntil = null;
             const confirmed = await passwordPrompt();
-            const grant = currentReauthGrant();
-            if (!confirmed || !grant) {
+            if (!confirmed) {
                 return Promise.reject(error);
             }
-            originalRequest.headers['X-Reauth-Token'] = grant;
             return api(originalRequest);
         }
 
@@ -306,10 +305,8 @@ export type LocationCity = {
 export type TwoFactorChallenge = { mode: 'required' | 'setup'; challengeToken: string };
 
 /** After both steps: the session. Signing in counts as confirming the password for the next 5 minutes. */
-const startSession = (data: { user: Admin; accessToken: string; reauthToken?: string; reauthExpiresIn?: number }) => {
-    if (typeof data.reauthToken === 'string' && typeof data.reauthExpiresIn === 'number') {
-        storeReauthGrant(data.reauthToken, data.reauthExpiresIn);
-    }
+const startSession = (data: { user: Admin; accessToken: string; reauthUntil?: string | null }) => {
+    noteReauthUntil(data.reauthUntil);
     return { admin: data.user, token: data.accessToken };
 };
 
@@ -361,9 +358,12 @@ export const authAPI = {
         return response.data.recoveryCodes;
     },
 
+    /** The signed-in admin. Also notes until when this session's password check lasts (after a reload too). */
     getProfile: async () => {
         const response = await api.get('admin/profile');
-        return response.data;
+        const { reauthUntil: until, ...admin } = response.data;
+        noteReauthUntil(until);
+        return admin;
     },
 
     // Ends this admin session on the server (revokes its refresh-token family) and clears the cookie.
