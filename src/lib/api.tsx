@@ -722,6 +722,51 @@ export const shippingAPI = {
     },
 };
 
+// Pickup stations (parks where a logistics company receives parcels). Deactivated, never deleted.
+// Adding or editing one needs a recent password check; the interceptor above asks for it.
+export type PickupStation = {
+    id: string;
+    name: string;
+    address: string;
+    state: string;
+    city: string;
+    latitude: number;
+    longitude: number;
+    googlePlaceId: string | null;
+    logisticsName: string;
+    logisticsPhone: string;
+    isActive: boolean;
+    createdAt: string;
+    updatedAt: string;
+};
+
+export type PickupStationInput = {
+    name: string;
+    address: string;
+    state: string;
+    city: string;
+    latitude: number;
+    longitude: number;
+    googlePlaceId?: string | null;
+    logisticsName: string;
+    logisticsPhone: string;
+};
+
+export const pickupStationsAPI = {
+    list: async (): Promise<PickupStation[]> => {
+        const response = await api.get('admin/pickup-stations');
+        return response.data.data;
+    },
+    create: async (input: PickupStationInput): Promise<PickupStation> => {
+        const response = await api.post('admin/pickup-stations', input);
+        return response.data.data;
+    },
+    update: async (id: string, changes: Partial<PickupStationInput> & { isActive?: boolean }): Promise<PickupStation> => {
+        const response = await api.patch(`admin/pickup-stations/${id}`, changes);
+        return response.data.data;
+    },
+};
+
 
 export function resolveImageUrl(path?: string | null): string {
     if (!path) return '';

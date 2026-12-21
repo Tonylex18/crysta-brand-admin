@@ -23,6 +23,8 @@ import 'react-toastify/dist/ReactToastify.css';
 
 // Loaded on demand: the rich-text editor is large and only needed in Content.
 const ContentManager = lazy(() => import("./pages/content/ContentManager"));
+// Loaded on demand: the Google Places search is only used here.
+const PickupStationsPage = lazy(() => import("./pages/PickupStations"));
 
 function ProtectedLayout() {
   const { admin } = useAuth();
@@ -76,6 +78,14 @@ function ProtectedLayout() {
             <Route path="customers" element={<CustomersPage />} />
             <Route path="orders" element={<OrdersPage />} />
             <Route path="shipping" element={<ShippingPricing />} />
+            <Route
+              path="pickup-stations"
+              element={
+                <Suspense fallback={<p className="p-8 text-sm text-gray-500">Loading…</p>}>
+                  <PickupStationsPage />
+                </Suspense>
+              }
+            />
             <Route path="flash-sales" element={<FlashSalesPage />} />
             <Route
               path="content"

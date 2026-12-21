@@ -7,9 +7,20 @@ import type { Plugin } from 'vite';
 // - Our API (VITE_BACKEND_URL): data, auth and product images.
 // - Cloudflare Turnstile: captcha on OTP resend.
 // - Cloudinary: product and category images.
+// - Google Maps (Places search on the pickup stations page), only when VITE_GOOGLE_MAPS_API_KEY is
+//   set: the domains Google lists for the Maps JavaScript API, https only, without 'unsafe-inline'
+//   or 'unsafe-eval'.
 // The admin takes no payments, so Paystack is not allowed here.
 const TURNSTILE = 'https://challenges.cloudflare.com';
 const CLOUDINARY_IMAGES = 'https://res.cloudinary.com';
+const GOOGLE_MAPS = {
+  script: ['https://*.googleapis.com', 'https://*.gstatic.com', 'https://*.google.com'],
+  img: ['https://*.googleapis.com', 'https://*.gstatic.com', 'https://*.google.com', 'https://*.googleusercontent.com'],
+  connect: ['https://*.googleapis.com', 'https://*.google.com', 'https://*.gstatic.com'],
+  font: ['https://fonts.gstatic.com'],
+  style: ['https://fonts.googleapis.com'],
+  frame: ['https://*.google.com'],
+};
 
 type Env = Record<string, string | undefined>;
 
@@ -27,16 +38,18 @@ export const buildSecurityHeaders = (env: Env): Record<string, string> => {
   // Extra image hosts, e.g. if images are ever served from a CDN or another API hostname.
   const extraImages = list(env.VITE_CSP_IMG_ORIGINS);
   const unique = (values: (string | undefined)[]) => Array.from(new Set(values.filter(Boolean)));
+  const maps = env.VITE_GOOGLE_MAPS_API_KEY?.trim() ? GOOGLE_MAPS : null;
 
   const directives: Record<string, (string | undefined)[]> = {
     'default-src': ["'self'"],
-    'script-src': ["'self'", TURNSTILE],
+    'script-src': ["'self'", TURNSTILE, ...(maps?.script ?? [])],
     // Inline styles only (React style attributes, toast styles). No inline scripts.
-    'style-src': ["'self'", "'unsafe-inline'"],
-    'img-src': ["'self'", 'data:', 'blob:', api, CLOUDINARY_IMAGES, ...extraImages],
-    'font-src': ["'self'", 'data:'],
-    'connect-src': ["'self'", api],
-    'frame-src': [TURNSTILE],
+    'style-src': ["'self'", "'unsafe-inline'", ...(maps?.style ?? [])],
+    'img-src': ["'self'", 'data:', 'blob:', api, CLOUDINARY_IMAGES, ...extraImages, ...(maps?.img ?? [])],
+    'font-src': ["'self'", 'data:', ...(maps?.font ?? [])],
+    'connect-src': ["'self'", api, ...(maps?.connect ?? [])],
+    'frame-src': [TURNSTILE, ...(maps?.frame ?? [])],
+    ...(maps ? { 'worker-src': ["'self'", 'blob:'] } : {}),
     'frame-ancestors': ["'none'"],
     'form-action': ["'self'"],
     'base-uri': ["'self'"],
