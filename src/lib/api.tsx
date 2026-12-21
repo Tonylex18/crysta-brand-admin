@@ -148,6 +148,17 @@ api.interceptors.response.use(
         // (a retry would count as a second wrong code toward the lockout).
         const isAuthEndpoint = /admin\/(admin-login|auth\/|2fa)/.test(originalRequest?.url || '');
 
+        // A file download (responseType "blob") gets its error body as a Blob too: read it back as
+        // JSON so the password prompt below and the error messages work for downloads as well.
+        const body = error.response?.data;
+        if (body instanceof Blob && body.type.includes('application/json')) {
+            try {
+                error.response.data = JSON.parse(await body.text());
+            } catch {
+                // Not JSON after all: leave it as it is.
+            }
+        }
+
         if (
             error.response?.status === 403 &&
             error.response.data?.code === REAUTH_REQUIRED_CODE &&
@@ -670,6 +681,11 @@ export const insightsAPI = {
     getOverview: async (from: string, to: string): Promise<DashboardOverview> => {
         const response = await api.get('admin/insights/overview', { params: { from, to } });
         return response.data.data;
+    },
+    /** The dashboard figures and every order of these Lagos days (no customer details), as an Excel or PDF file. */
+    exportOverview: async (from: string, to: string, format: 'xlsx' | 'pdf'): Promise<Blob> => {
+        const response = await api.get('admin/insights/export', { params: { from, to, format }, responseType: 'blob' });
+        return response.data;
     },
     /** Store-wide shopper activity totals (no per-shopper data) for the last 7, 30 or 90 days. */
     getActivity: async (days: 7 | 30 | 90): Promise<ActivityInsights> => {

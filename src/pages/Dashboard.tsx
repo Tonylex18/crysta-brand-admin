@@ -6,6 +6,7 @@ import { insightsAPI, type DashboardOverview, type OverviewOrder } from '../lib/
 import DateRangeBar from '../components/dashboard/DateRangeBar';
 import { presetRange, type DateRange } from '../components/dashboard/range';
 import KpiTile from '../components/dashboard/KpiTile';
+import ExportButtons from '../components/dashboard/ExportButtons';
 import { formatCount, formatDateTime, formatDay, formatNaira, formatNairaShort, orderNumber, paymentLabel, statusLabel } from '../components/dashboard/format';
 
 // The charts library is loaded separately, so the figures and lists show without waiting for it.
@@ -120,12 +121,15 @@ function OverviewTab({ adminId }: { adminId: string }): JSX.Element {
       {overview && (
         // On a new range the previous figures stay, faded, until the new ones arrive.
         <div className={`space-y-6 transition-opacity ${loading ? 'opacity-60' : ''}`} aria-busy={loading || undefined}>
-          <p className="text-sm text-gray-500">
-            {overview.range.from === overview.range.to ? formatDay(overview.range.from) : `${formatDay(overview.range.from)} - ${formatDay(overview.range.to)}`} (Lagos time). Sales are paid orders that weren't cancelled, net of refunds.
-            {overview.includesTestPayments && (
-              <span className="mt-1 block text-amber-800">This server uses a Paystack test key, so test payments are included.</span>
-            )}
-          </p>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <p className="min-w-0 flex-1 basis-64 text-sm text-gray-500">
+              {overview.range.from === overview.range.to ? formatDay(overview.range.from) : `${formatDay(overview.range.from)} - ${formatDay(overview.range.to)}`} (Lagos time). Sales are paid orders that weren't cancelled, net of refunds.
+              {overview.includesTestPayments && (
+                <span className="mt-1 block text-amber-800">This server uses a Paystack test key, so test payments are included.</span>
+              )}
+            </p>
+            <ExportButtons period={overview.range} disabled={loading} />
+          </div>
 
           <section aria-label="Key figures" className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <KpiTile label="Revenue" kpi={overview.kpis.revenueKobo} format={formatNairaShort} comparison={comparisonLabel(overview)} />
