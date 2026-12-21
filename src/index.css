@@ -18,6 +18,14 @@ body {
   -webkit-text-size-adjust: 100%;
 }
 
+/* Printing a pickup parcel label: only the label dialog (rendered next to the app) prints. */
+@media print {
+  body > *:not(.pickup-label-dialog) { display: none !important; }
+  .pickup-label-dialog { position: static !important; display: block !important; background: none !important; padding: 0 !important; }
+  .pickup-label-dialog > div { max-width: 100mm !important; padding: 0 !important; box-shadow: none !important; }
+  .pickup-label-dialog .no-print { display: none !important; }
+}
+
 /* Rich text as stored by the server (content manager editor and previews). */
 .content-preview h2 { font-size: 1.375rem; font-weight: 600; margin: 1.25rem 0 0.5rem; color: #111827; }
 .content-preview h3 { font-size: 1.125rem; font-weight: 600; margin: 1rem 0 0.5rem; color: #111827; }

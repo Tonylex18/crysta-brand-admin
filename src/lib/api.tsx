@@ -767,6 +767,67 @@ export const pickupStationsAPI = {
     },
 };
 
+// The pickup details on an order (snapshot of the station when the order was placed, plus the
+// dispatch details), as the orders API returns them.
+export type OrderPickup = {
+    station_id: string | null;
+    station_name: string;
+    station_address: string;
+    state: string;
+    city: string;
+    latitude: number;
+    longitude: number;
+    logistics_name: string;
+    logistics_phone: string;
+    contact_name: string;
+    contact_phone: string;
+    driver_name: string | null;
+    driver_phone: string | null;
+    waybill_number: string | null;
+    dispatched_at: string | null;
+    ready_at: string | null;
+    collected_at: string | null;
+};
+
+export type PickupLabel = {
+    order_id: string;
+    order_number: string;
+    order_status: string;
+    ordered_at: string;
+    customer_name: string;
+    customer_phone: string;
+    station_name: string;
+    station_address: string;
+    city: string;
+    state: string;
+    logistics_name: string;
+    logistics_phone: string;
+    waybill_number: string | null;
+};
+
+export type DispatchInput = { driver_name: string; driver_phone: string; waybill_number?: string };
+
+// Pickup steps on an order. Each returns the updated order. The label shows the customer's name
+// and phone, so it needs a recent password check (the interceptor asks for it).
+export const pickupOrdersAPI = {
+    label: async (orderId: string): Promise<PickupLabel> => {
+        const response = await api.get(`admin/pickup-orders/${orderId}/label`);
+        return response.data.data;
+    },
+    dispatch: async (orderId: string, input: DispatchInput) => {
+        const response = await api.post(`admin/pickup-orders/${orderId}/dispatch`, input);
+        return response.data.data;
+    },
+    ready: async (orderId: string) => {
+        const response = await api.post(`admin/pickup-orders/${orderId}/ready`);
+        return response.data.data;
+    },
+    collected: async (orderId: string) => {
+        const response = await api.post(`admin/pickup-orders/${orderId}/collected`);
+        return response.data.data;
+    },
+};
+
 
 export function resolveImageUrl(path?: string | null): string {
     if (!path) return '';
