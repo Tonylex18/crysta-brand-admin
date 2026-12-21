@@ -1,12 +1,15 @@
 import { AlertTriangle, PackageX } from 'lucide-react';
 import type { JSX } from 'react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { insightsAPI, type DashboardOverview, type OverviewOrder } from '../lib/api';
 import DateRangeBar from '../components/dashboard/DateRangeBar';
 import { presetRange, type DateRange } from '../components/dashboard/range';
 import KpiTile from '../components/dashboard/KpiTile';
 import { formatCount, formatDateTime, formatDay, formatNaira, formatNairaShort, orderNumber, paymentLabel, statusLabel } from '../components/dashboard/format';
+
+// The charts library is loaded separately, so the figures and lists show without waiting for it.
+const DashboardCharts = lazy(() => import('../components/dashboard/DashboardCharts'));
 
 type ApiError = { response?: { data?: { message?: string } } };
 
@@ -124,6 +127,10 @@ export function DashboardPage(): JSX.Element {
             <KpiTile label="Average order value" kpi={overview.kpis.averageOrderValueKobo} format={formatNairaShort} comparison={comparisonLabel(overview)} />
             <KpiTile label="New customers" kpi={overview.kpis.newCustomers} format={formatCount} comparison={comparisonLabel(overview)} />
           </section>
+
+          <Suspense fallback={<div className="h-72 animate-pulse rounded-lg bg-white shadow-sm" aria-hidden="true" />}>
+            <DashboardCharts overview={overview} />
+          </Suspense>
 
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
             <section className={card} aria-labelledby="attention-title">
