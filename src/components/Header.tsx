@@ -4,6 +4,8 @@ import { useNavigate, useParams } from "react-router-dom";
 import { useAuth } from "../contexts/AuthContext";
 import { adminNotificationAPI, type AdminNotification } from "../lib/api";
 
+const STORE_NAME = "enewa_collection";
+
 const formatRelativeTime = (value: string) => {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "";
@@ -148,11 +150,12 @@ export function Header({ onMenuClick }: { onMenuClick: () => void }) {
             ) : null}
           </div>
           <div className="hidden sm:flex items-center gap-3">
-            <div className="w-10 h-10 bg-gradient-to-br from-green-400 to-teal-500 rounded-full flex items-center justify-center text-white font-semibold">
-              {admin?.name?.[0]?.toUpperCase() || "A"}
+            <div className="w-10 h-10 bg-gradient-to-br from-green-400 to-teal-500 rounded-full flex items-center justify-center text-white font-semibold" aria-hidden="true">
+              {STORE_NAME[0].toUpperCase()}
             </div>
+            {/* The store name, with the signed-in admin's email under it. */}
             <div className="hidden md:block">
-              <p className="font-semibold text-sm text-gray-900">{admin?.name || "Admin"}</p>
+              <p className="font-semibold text-sm text-gray-900">{STORE_NAME}</p>
               <p className="text-xs text-gray-500">{admin?.email}</p>
             </div>
           </div>

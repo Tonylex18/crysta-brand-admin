@@ -1,159 +1,226 @@
-import { MoreVertical } from "lucide-react";
-import type { JSX } from "react";
-import { useEffect, useMemo, useState } from "react";
-import { ordersAPI } from "../lib/api";
+import { AlertTriangle, PackageX } from 'lucide-react';
+import type { JSX } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { insightsAPI, type DashboardOverview, type OverviewOrder } from '../lib/api';
+import DateRangeBar from '../components/dashboard/DateRangeBar';
+import { presetRange, type DateRange } from '../components/dashboard/range';
+import KpiTile from '../components/dashboard/KpiTile';
+import { formatCount, formatDateTime, formatDay, formatNaira, formatNairaShort, orderNumber, paymentLabel, statusLabel } from '../components/dashboard/format';
 
-type Order = {
-  id: string;
-  orderNo: string;
-  date: string;
-  customer: string;
-  items: number;
-  paid: boolean;
-  status: 'pending' | 'complete' | 'cancelled' | 'hold';
-  total: number;
+type ApiError = { response?: { data?: { message?: string } } };
+
+const card = 'rounded-lg bg-white p-5 shadow-sm';
+
+/** "the previous 7 days (14 Dec - 20 Dec 2026)" */
+const comparisonLabel = (overview: DashboardOverview) => {
+  const { from, to, days } = overview.previousRange;
+  const span = from === to ? formatDay(from) : `${formatDay(from, false)} - ${formatDay(to)}`;
+  return `${days === 1 ? 'the day before' : `the previous ${days} days`} (${span})`;
 };
 
-export function DashboardPage(): JSX.Element {
-  const StatCard = ({ title, value, change, changeType, comparison }: any) => (
-    <div className="bg-white rounded-lg p-6 shadow-sm">
-      <div className="flex justify-between items-start mb-4">
-        <h3 className="text-gray-500 text-sm font-medium">{title}</h3>
-        <MoreVertical className="w-5 h-5 text-gray-400" />
+const customer = (order: OverviewOrder) => order.customerName || order.customerEmail;
+
+function Skeleton() {
+  return (
+    <div className="animate-pulse space-y-6" aria-hidden="true">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {Array.from({ length: 4 }, (_, i) => (
+          <div key={i} className="h-36 rounded-lg bg-white shadow-sm" />
+        ))}
       </div>
-      <div className="flex items-end justify-between">
-        <p className="text-3xl font-bold text-gray-900">{value}</p>
-        <div className="text-right">
-          <p className={`text-sm font-semibold ${changeType === 'up' ? 'text-green-600' : 'text-red-600'}`}>
-            {changeType === 'up' ? '↑' : '↓'} {change}
-          </p>
-          <p className="text-xs text-gray-400 mt-1">{comparison}</p>
-        </div>
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <div className="h-64 rounded-lg bg-white shadow-sm" />
+        <div className="h-64 rounded-lg bg-white shadow-sm" />
       </div>
+      <div className="h-80 rounded-lg bg-white shadow-sm" />
     </div>
   );
+}
 
-  const [orders, setOrders] = useState<Order[]>([]);
-  // Store-wide figures from the API (kobo): paid, non-cancelled orders, net of refunds.
-  const [summary, setSummary] = useState({ orderCount: 0, totalSpentKobo: 0, avgOrderValueKobo: 0 });
-  const [loading, setLoading] = useState(false);
+function AttentionGroup({ title, hint, group, orderLink }: { title: string; hint: string; group: { count: number; orders: OverviewOrder[] }; orderLink: (id: string) => string }) {
+  if (group.count === 0) return null;
+  const shown = group.orders.slice(0, 5);
+  return (
+    <div className="border-t border-gray-100 pt-4 first:border-0 first:pt-0">
+      <h4 className="flex items-center justify-between text-sm font-semibold text-gray-900">
+        {title}
+        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900">{formatCount(group.count)}</span>
+      </h4>
+      <p className="mt-0.5 text-xs text-gray-500">{hint}</p>
+      <ul className="mt-2 divide-y divide-gray-100">
+        {shown.map((order) => (
+          <li key={order.id} className="flex items-center justify-between gap-3 py-2 text-sm">
+            <Link to={orderLink(order.id)} className="font-medium text-[#0b66c3] hover:underline">
+              {orderNumber(order.id)}
+            </Link>
+            <span className="min-w-0 flex-1 truncate text-gray-600">{customer(order)}</span>
+            <span className="whitespace-nowrap text-xs text-gray-500">{formatDateTime(order.createdAt)}</span>
+          </li>
+        ))}
+      </ul>
+      {group.count > shown.length && <p className="mt-1 text-xs text-gray-500">and {formatCount(group.count - shown.length)} more (oldest shown first)</p>}
+    </div>
+  );
+}
+
+export function DashboardPage(): JSX.Element {
+  const { adminId = 'me' } = useParams();
+  const [range, setRange] = useState<DateRange>(() => presetRange('30d'));
+  const [overview, setOverview] = useState<DashboardOverview | null>(null);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const latest = useRef(0);
 
-  useEffect(() => {
-    const load = async () => {
-      try {
-        setLoading(true);
-        setError(null);
-        const res = await ordersAPI.getAllOrders();
-        const list = Array.isArray(res) ? res : res?.orders || res?.data || [];
-        const normalized: Order[] = list.map((o: any) => ({
-          id: o.id || o._id,
-          orderNo: o.orderNo || o.orderNumber || `#${(o._id || '').slice(-6)}`,
-          date: o.created_at || o.createdAt || '',
-          customer: o.user?.name || o.user?.email || o.customer?.name || 'Customer',
-          items: o.items?.length || o.products?.length || 0,
-          paid: o.payment?.status === 'success' || o.paymentStatus === 'paid',
-          status: (o.status === 'pending_fulfillment' ? 'pending' : o.status || 'pending') as any,
-          total: o.totals?.grand_total_kobo ? o.totals.grand_total_kobo / 100 : (o.total || o.totalAmount || 0),
-        }));
-        setOrders(normalized);
-        if (res?.summary) setSummary(res.summary);
-      } catch (e: any) {
-        setError(e?.response?.data?.message || e?.message || 'Failed to load orders');
-      } finally {
-        setLoading(false);
-      }
-    };
-    load();
+  const load = useCallback(async (next: DateRange) => {
+    const request = ++latest.current;
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await insightsAPI.getOverview(next.from, next.to);
+      if (request === latest.current) setOverview(data);
+    } catch (err) {
+      if (request === latest.current) setError((err as ApiError)?.response?.data?.message || "We couldn't load the dashboard right now.");
+    } finally {
+      if (request === latest.current) setLoading(false);
+    }
   }, []);
 
-  const stats = useMemo(() => ({
-    totalOrders: Number(summary.orderCount) || 0,
-    salesTotal: (Number(summary.totalSpentKobo) || 0) / 100,
-    avgOrder: (Number(summary.avgOrderValueKobo) || 0) / 100,
-  }), [summary]);
+  useEffect(() => {
+    void load(range);
+  }, [range, load]);
+
+  const orderLink = (id: string) => `/admin/${adminId}/orders?order=${encodeURIComponent(id)}`;
 
   return (
     <div className="p-4 lg:p-8">
-      <h1 className="text-2xl font-bold text-gray-900 mb-6">Dashboard</h1>
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mb-6">
-        <StatCard
-          title="Sales total"
-          value={`₦${stats.salesTotal.toFixed(2)}`}
-          change=""
-          changeType="up"
-          comparison=""
-        />
-        <StatCard
-          title="Average order value"
-          value={`₦${stats.avgOrder.toFixed(2)}`}
-          change=""
-          changeType="up"
-          comparison=""
-        />
-        <StatCard
-          title="Total orders"
-          value={`${stats.totalOrders}`}
-          change=""
-          changeType="up"
-          comparison=""
-        />
-      </div>
-      <div className="bg-white rounded-lg p-6 shadow-sm overflow-hidden">
-        <div className="flex justify-between items-center mb-4">
-          <h3 className="text-lg font-semibold text-gray-900">Recent orders</h3>
-          <MoreVertical className="w-5 h-5 text-gray-400" />
+      <h1 className="mb-6 text-2xl font-bold text-gray-900">Dashboard</h1>
+      <DateRangeBar value={range} onChange={setRange} busy={loading} />
+
+      {error && (
+        <div role="alert" className="mb-6 flex items-center justify-between gap-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+          <span>{error}</span>
+          <button type="button" onClick={() => void load(range)} className="font-semibold underline">
+            Try again
+          </button>
         </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead className="border-b">
-              <tr className="text-gray-500 text-left">
-                <th className="py-3 font-medium">Order No.</th>
-                <th className="py-3 font-medium">Date</th>
-                <th className="py-3 font-medium">Customer</th>
-                <th className="py-3 font-medium">Items</th>
-                <th className="py-3 font-medium">Paid</th>
-                <th className="py-3 font-medium">Status</th>
-                <th className="py-3 font-medium text-right">Total</th>
-              </tr>
-            </thead>
-            <tbody>
-              {error && (
-                <tr><td className="py-4 text-red-600" colSpan={7}>{error}</td></tr>
+      )}
+
+      {!overview && loading && <Skeleton />}
+
+      {overview && (
+        // On a new range the previous figures stay, faded, until the new ones arrive.
+        <div className={`space-y-6 transition-opacity ${loading ? 'opacity-60' : ''}`} aria-busy={loading || undefined}>
+          <p className="text-sm text-gray-500">
+            {overview.range.from === overview.range.to ? formatDay(overview.range.from) : `${formatDay(overview.range.from)} - ${formatDay(overview.range.to)}`} (Lagos time). Sales are paid orders that weren't cancelled, net of refunds.
+            {overview.includesTestPayments && (
+              <span className="mt-1 block text-amber-800">This server uses a Paystack test key, so test payments are included.</span>
+            )}
+          </p>
+
+          <section aria-label="Key figures" className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <KpiTile label="Revenue" kpi={overview.kpis.revenueKobo} format={formatNairaShort} comparison={comparisonLabel(overview)} />
+            <KpiTile label="Orders" kpi={overview.kpis.orders} format={formatCount} comparison={comparisonLabel(overview)} />
+            <KpiTile label="Average order value" kpi={overview.kpis.averageOrderValueKobo} format={formatNairaShort} comparison={comparisonLabel(overview)} />
+            <KpiTile label="New customers" kpi={overview.kpis.newCustomers} format={formatCount} comparison={comparisonLabel(overview)} />
+          </section>
+
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            <section className={card} aria-labelledby="attention-title">
+              <h3 id="attention-title" className="mb-4 flex items-center gap-2 text-lg font-semibold text-gray-900">
+                <AlertTriangle className="h-5 w-5 text-amber-600" aria-hidden="true" />
+                Needs attention
+              </h3>
+              {Object.values(overview.needsAttention).every((group) => group.count === 0) ? (
+                <p className="text-sm text-gray-500">Nothing needs attention right now.</p>
+              ) : (
+                <div className="space-y-4">
+                  <AttentionGroup title="Paid, not started" hint="Paid orders still waiting to be processed." group={overview.needsAttention.toFulfil} orderLink={orderLink} />
+                  <AttentionGroup title="Awaiting payment" hint="Open orders whose payment hasn't gone through." group={overview.needsAttention.awaitingPayment} orderLink={orderLink} />
+                  <AttentionGroup title="Refund failed" hint="Refunds that need doing by hand." group={overview.needsAttention.refundProblems} orderLink={orderLink} />
+                </div>
               )}
-              {loading && (
-                <tr><td className="py-4 text-gray-500" colSpan={7}>Loading...</td></tr>
+            </section>
+
+            <section className={card} aria-labelledby="stock-title">
+              <h3 id="stock-title" className="mb-1 flex items-center gap-2 text-lg font-semibold text-gray-900">
+                <PackageX className="h-5 w-5 text-gray-500" aria-hidden="true" />
+                Low stock
+              </h3>
+              <p className="mb-4 text-xs text-gray-500">Active products with {overview.lowStock.threshold} or fewer left, emptiest first.</p>
+              {overview.lowStock.count === 0 ? (
+                <p className="text-sm text-gray-500">Every active product has more than {overview.lowStock.threshold} in stock.</p>
+              ) : (
+                <>
+                  <ul className="divide-y divide-gray-100">
+                    {overview.lowStock.products.map((product) => (
+                      <li key={product.id} className="flex items-center justify-between gap-3 py-2 text-sm">
+                        <Link to={`/admin/${adminId}/products/${product.id}/edit`} className="min-w-0 flex-1 truncate font-medium text-[#0b66c3] hover:underline">
+                          {product.name}
+                        </Link>
+                        <span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold ${product.stock === 0 ? 'bg-red-100 text-red-800' : 'bg-amber-100 text-amber-900'}`}>
+                          {product.stock === 0 ? 'Out of stock' : `${product.stock} left`}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                  {overview.lowStock.count > overview.lowStock.products.length && (
+                    <p className="mt-2 text-xs text-gray-500">and {formatCount(overview.lowStock.count - overview.lowStock.products.length)} more</p>
+                  )}
+                </>
               )}
-              {!loading && !error && orders.map((order) => (
-                <tr key={order.id} className="border-b last:border-0">
-                  <td className="py-4 text-gray-700">{order.orderNo}</td>
-                  <td className="py-4 text-gray-700">{order.date}</td>
-                  <td className="py-4 text-gray-700">{order.customer}</td>
-                  <td className="py-4 text-gray-700">{order.items} items</td>
-                  <td className="py-4">
-                    <span className={`px-3 py-1 rounded text-xs font-medium ${
-                      order.paid ? 'bg-green-100 text-green-700' : 'bg-orange-100 text-orange-700'
-                    }`}>
-                      {order.paid ? 'Yes' : 'No'}
-                    </span>
-                  </td>
-                  <td className="py-4">
-                    <span className={`px-3 py-1 rounded text-xs font-medium capitalize ${
-                      order.status === 'complete' ? 'bg-green-100 text-green-700' :
-                      order.status === 'pending' ? 'bg-blue-100 text-blue-700' :
-                      order.status === 'cancelled' ? 'bg-red-100 text-red-700' :
-                      'bg-yellow-100 text-yellow-700'
-                    }`}>
-                      {order.status}
-                    </span>
-                  </td>
-                  <td className="py-4 text-right text-gray-700">₦{order.total.toLocaleString()}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+            </section>
+          </div>
+
+          <section className={`${card} overflow-hidden`} aria-labelledby="recent-title">
+            <h3 id="recent-title" className="mb-4 text-lg font-semibold text-gray-900">
+              Recent orders
+            </h3>
+            {overview.recentOrders.length === 0 ? (
+              <p className="text-sm text-gray-500">No orders in this period.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead className="border-b text-left text-gray-500">
+                    <tr>
+                      <th className="py-3 pr-4 font-medium">Order</th>
+                      <th className="py-3 pr-4 font-medium">Date</th>
+                      <th className="py-3 pr-4 font-medium">Customer</th>
+                      <th className="py-3 pr-4 font-medium">Items</th>
+                      <th className="py-3 pr-4 font-medium">Payment</th>
+                      <th className="py-3 pr-4 font-medium">Status</th>
+                      <th className="py-3 text-right font-medium">Total</th>
+                    </tr>
+                  </thead>
+                  <tbody className="tabular-nums">
+                    {overview.recentOrders.map((order) => (
+                      <tr key={order.id} className="border-b last:border-0">
+                        <td className="py-3 pr-4">
+                          <Link to={orderLink(order.id)} className="font-medium text-[#0b66c3] hover:underline">
+                            {orderNumber(order.id)}
+                          </Link>
+                        </td>
+                        <td className="whitespace-nowrap py-3 pr-4 text-gray-700">{formatDateTime(order.createdAt)}</td>
+                        <td className="max-w-[14rem] truncate py-3 pr-4 text-gray-700">{customer(order)}</td>
+                        <td className="py-3 pr-4 text-gray-700">
+                          {formatCount(order.itemCount)} {order.itemCount === 1 ? 'item' : 'items'}
+                        </td>
+                        <td className="py-3 pr-4">
+                          <span className={`rounded px-2 py-1 text-xs font-medium ${order.paid ? 'bg-green-100 text-green-800' : 'bg-orange-100 text-orange-900'}`}>
+                            {paymentLabel(order.paymentStatus)}
+                          </span>
+                        </td>
+                        <td className="py-3 pr-4 text-gray-700">{statusLabel(order.status)}</td>
+                        <td className="py-3 text-right text-gray-900">{formatNaira(order.totalKobo)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
         </div>
-      </div>
+      )}
     </div>
   );
 }

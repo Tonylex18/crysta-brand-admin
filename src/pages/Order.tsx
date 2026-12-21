@@ -1,5 +1,6 @@
 import { Eye, Search, X } from "lucide-react";
 import { Fragment, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { toast } from "react-toastify";
 import { ordersAPI, resolveImageUrl } from "../lib/api";
 
@@ -115,6 +116,15 @@ export function OrdersPage() {
   useEffect(() => {
     load();
   }, []);
+
+  // A link from the dashboard (?order=<id>) opens that order once the list has loaded.
+  const [searchParams] = useSearchParams();
+  const linkedOrderId = searchParams.get("order");
+  useEffect(() => {
+    if (!linkedOrderId || !orders.some((order) => order.id === linkedOrderId)) return;
+    setExpandedOrderId(linkedOrderId);
+    requestAnimationFrame(() => document.getElementById(`order-${linkedOrderId}`)?.scrollIntoView({ block: "center" }));
+  }, [linkedOrderId, orders]);
 
   const stats = useMemo(() => {
     const totalOrders = orders.length;
@@ -265,7 +275,7 @@ export function OrdersPage() {
 
                   return (
                     <Fragment key={order.id}>
-                      <tr className="border-b last:border-0 hover:bg-gray-50">
+                      <tr id={`order-${order.id}`} className="border-b last:border-0 hover:bg-gray-50">
                         <td className="py-4 px-4 font-medium text-gray-900">{order.orderNo}</td>
                         <td className="py-4 px-4 text-gray-600">{formatDate(order.date)}</td>
                         <td className="py-4 px-4 text-gray-900">{order.customer}</td>

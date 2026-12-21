@@ -624,6 +624,60 @@ export const ordersAPI = {
     },
 }
 
+// Dashboard (admin insights). Amounts are kobo; dates are Lagos days (YYYY-MM-DD).
+export type OverviewOrder = {
+    id: string;
+    createdAt: string;
+    status: string;
+    paymentStatus: string | null;
+    paid: boolean;
+    customerName: string | null;
+    customerEmail: string;
+    itemCount: number;
+    totalKobo: number;
+};
+export type Kpi = { value: number; previous: number; changePct: number | null };
+export type OverviewRange = { from: string; to: string; days: number };
+export type RankedProduct = { productId: string | null; name: string; units: number; revenueKobo: number };
+export type DashboardOverview = {
+    range: OverviewRange;
+    previousRange: OverviewRange;
+    timezone: string;
+    includesTestPayments: boolean;
+    kpis: { revenueKobo: Kpi; orders: Kpi; averageOrderValueKobo: Kpi; newCustomers: Kpi };
+    daily: Array<{ day: string; orders: number; revenueKobo: number }>;
+    ordersByStatus: Array<{ status: string; count: number }>;
+    revenueByCategory: Array<{ categoryId: string | null; name: string; units: number; revenueKobo: number }>;
+    topProducts: { byUnits: RankedProduct[]; byRevenue: RankedProduct[] };
+    lowStock: { threshold: number; count: number; products: Array<{ id: string; name: string; sku: string | null; stock: number }> };
+    needsAttention: Record<'toFulfil' | 'awaitingPayment' | 'refundProblems', { count: number; orders: OverviewOrder[] }>;
+    recentOrders: OverviewOrder[];
+};
+export type ActivityInsights = {
+    days: number;
+    from: string;
+    to: string;
+    totals: { views: number; searches: number; categories: number };
+    daily: Array<{ day: string; views: number; searches: number; categories: number }>;
+    topProducts: Array<{ id: string; name: string | null; count: number }>;
+    topCategories: Array<{ id: string; name: string | null; count: number }>;
+    topSearches: Array<{ term: string; count: number }>;
+    minSearchCount: number;
+};
+
+export const insightsAPI = {
+    /** Sales, orders and stock for these Lagos days (both included), against the period before. */
+    getOverview: async (from: string, to: string): Promise<DashboardOverview> => {
+        const response = await api.get('admin/insights/overview', { params: { from, to } });
+        return response.data.data;
+    },
+    /** Store-wide shopper activity totals (no per-shopper data) for the last 7, 30 or 90 days. */
+    getActivity: async (days: 7 | 30 | 90): Promise<ActivityInsights> => {
+        const response = await api.get('admin/insights/activity', { params: { days } });
+        return response.data.data;
+    },
+};
+
 // Shipping Pricing API
 export const shippingAPI = {
     getSettings: async () => {
