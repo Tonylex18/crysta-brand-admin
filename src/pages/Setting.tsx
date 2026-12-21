@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { toast } from "react-toastify";
 import { useAuth } from "../contexts/AuthContext";
 import { adminNotificationAPI, type AdminNotificationPreferences } from "../lib/api";
+import TwoFactorSettings from "../components/TwoFactorSettings";
 
 const defaultPreferences: AdminNotificationPreferences = {
   new_orders: true,
@@ -91,9 +92,7 @@ export function SettingsPage() {
             {activeTab === "security" && (
               <div>
                 <h2 className="text-xl font-semibold text-gray-900 mb-6">Security Settings</h2>
-                <p className="text-sm text-gray-500">
-                  Password management is not changed in this pass. Notification infrastructure was prioritised for production readiness.
-                </p>
+                <TwoFactorSettings />
               </div>
             )}
 

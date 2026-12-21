@@ -18,13 +18,18 @@ const api = axios.create({
 // access token from that cookie.
 let accessToken: string | null = null;
 
-// Short-lived grant from re-entering the password, required by sensitive actions.
-let reauthGrant: { token: string; expiresAt: number } | null = null;
-const currentReauthGrant = () => (reauthGrant && reauthGrant.expiresAt > Date.now() ? reauthGrant.token : null);
-// Kept in memory only, and dropped 15 seconds before the server would reject it.
-const storeReauthGrant = (token: string, expiresIn: number) => {
-    reauthGrant = { token, expiresAt: Date.now() + (expiresIn - 15) * 1000 };
+// Sensitive actions need the password confirmed in this session within the last 5 minutes.
+// The server keeps that time on the session and decides on every request (so a reload inside
+// the window doesn't ask again); it reports the end of the window as reauthUntil (sign-in,
+// /auth/reauth and the profile, which is read on every page load). Kept here for reference only:
+// nothing the app sends can extend it.
+let reauthUntil: number | null = null;
+const noteReauthUntil = (value: unknown) => {
+    const time = typeof value === 'string' ? Date.parse(value) : NaN;
+    reauthUntil = Number.isFinite(time) ? time : null;
 };
+/** When this session's password check ends (ms since epoch), or null if it isn't confirmed. */
+export const passwordConfirmedUntil = () => (reauthUntil && reauthUntil > Date.now() ? reauthUntil : null);
 
 // Keys older builds kept in localStorage; removed on load.
 ['authToken', 'adminRefreshToken', 'accessToken', 'user'].forEach((key) => localStorage.removeItem(key));
@@ -36,7 +41,7 @@ export const tokenStorage = {
     },
     clear: () => {
         accessToken = null;
-        reauthGrant = null;
+        reauthUntil = null;
     },
 };
 
@@ -100,26 +105,25 @@ const redirectToLogin = () => {
 };
 
 // The UI registers a password prompt here (ReauthProvider). It calls confirmPassword
-// itself (so a wrong password can be retried in the dialog) and resolves true once a
-// grant is stored, or false if the admin cancels.
+// itself (so a wrong password can be retried in the dialog) and resolves true once the
+// password is confirmed, or false if the admin cancels.
 type PasswordPrompt = () => Promise<boolean>;
 let passwordPrompt: PasswordPrompt | null = null;
 export const registerReauthPrompt = (prompt: PasswordPrompt | null) => {
     passwordPrompt = prompt;
 };
 
-// Confirms the password and keeps the grant in memory until shortly before it expires.
+// Confirms the password: the server marks this session confirmed for the next 5 minutes.
 export const confirmPassword = async (password: string) => {
-    const { data } = await refreshClient.post<{ reauthToken: string; expiresIn: number }>(
+    const { data } = await refreshClient.post<{ reauthUntil: string }>(
         'admin/auth/reauth',
         { password },
         { headers: { Authorization: `Bearer ${tokenStorage.getAccessToken()}` } },
     );
-    storeReauthGrant(data.reauthToken, data.expiresIn);
-    return data.reauthToken;
+    noteReauthUntil(data.reauthUntil);
 };
 
-// Add auth token (and a still-valid re-auth grant) to requests
+// Add the auth token to requests
 api.interceptors.request.use(async (config) => {
     // Right after a page load the session is being restored from the cookie; wait for it.
     if (!tokenStorage.getAccessToken() && refreshInFlight) {
@@ -129,21 +133,31 @@ api.interceptors.request.use(async (config) => {
     if (token) {
         config.headers.Authorization = `Bearer ${token}`;
     }
-    const grant = currentReauthGrant();
-    if (grant) {
-        config.headers['X-Reauth-Token'] = grant;
-    }
     return config;
 });
 
 // On 401: refresh the session once and retry the request. Only if the refresh
 // itself fails is the admin sent back to /auth.
-// On 403 REAUTH_REQUIRED: ask for the password, then retry with the new grant.
+// On 403 REAUTH_REQUIRED (no password check in this session in the last 5 minutes): ask for
+// the password, then retry once.
 api.interceptors.response.use(
     (response) => response,
     async (error) => {
         const originalRequest = error.config;
-        const isAuthEndpoint = /admin\/(admin-login|auth\/)/.test(originalRequest?.url || '');
+        // Includes the two-step sign-in routes: a wrong code is a 401 that must not be retried
+        // (a retry would count as a second wrong code toward the lockout).
+        const isAuthEndpoint = /admin\/(admin-login|auth\/|2fa)/.test(originalRequest?.url || '');
+
+        // A file download (responseType "blob") gets its error body as a Blob too: read it back as
+        // JSON so the password prompt below and the error messages work for downloads as well.
+        const body = error.response?.data;
+        if (body instanceof Blob && body.type.includes('application/json')) {
+            try {
+                error.response.data = JSON.parse(await body.text());
+            } catch {
+                // Not JSON after all: leave it as it is.
+            }
+        }
 
         if (
             error.response?.status === 403 &&
@@ -153,13 +167,11 @@ api.interceptors.response.use(
             passwordPrompt
         ) {
             originalRequest._reauthRetry = true;
-            reauthGrant = null;
+            reauthUntil = null;
             const confirmed = await passwordPrompt();
-            const grant = currentReauthGrant();
-            if (!confirmed || !grant) {
+            if (!confirmed) {
                 return Promise.reject(error);
             }
-            originalRequest.headers['X-Reauth-Token'] = grant;
             return api(originalRequest);
         }
 
@@ -301,6 +313,14 @@ export type LocationCity = {
     state_id: string;
 };
 
+export type TwoFactorChallenge = { mode: 'required' | 'setup'; challengeToken: string };
+
+/** After both steps: the session. Signing in counts as confirming the password for the next 5 minutes. */
+const startSession = (data: { user: Admin; accessToken: string; reauthUntil?: string | null }) => {
+    noteReauthUntil(data.reauthUntil);
+    return { admin: data.user, token: data.accessToken };
+};
+
 // Auth API
 export const authAPI = {
     // Creates another admin account. Requires the caller to be signed in as an admin;
@@ -311,22 +331,50 @@ export const authAPI = {
         return response.data;
     },
 
-    signIn: async (email: string, password: string) => {
+    /**
+     * Step 1: the password. It never starts a session on its own: the admin gets a short-lived
+     * challenge for the second step, either a code (`required`) or setting it up (`setup`).
+     */
+    signIn: async (email: string, password: string): Promise<TwoFactorChallenge> => {
         const response = await api.post('admin/admin-login', { email, password }, { withCredentials: true });
-        const data = response.data;
-        // Signing in counts as confirming the password for the next 5 minutes.
-        if (typeof data.reauthToken === 'string' && typeof data.reauthExpiresIn === 'number') {
-            storeReauthGrant(data.reauthToken, data.reauthExpiresIn);
-        }
-        return {
-            admin: data.user,
-            token: data.accessToken,
-        };
+        return { mode: response.data.twoFactor, challengeToken: response.data.challengeToken };
     },
 
+    /** Set-up: a new secret for the authenticator app. */
+    startTwoFactorSetup: async (challengeToken: string): Promise<{ secret: string; otpauthUri: string }> => {
+        const response = await api.post('admin/auth/2fa/setup', { challengeToken });
+        return response.data;
+    },
+
+    /** Set-up: confirms with a code, turns two-step sign-in on and signs in. Recovery codes are returned only here. */
+    enableTwoFactor: async (challengeToken: string, code: string) => {
+        const response = await api.post('admin/auth/2fa/enable', { challengeToken, code }, { withCredentials: true });
+        return { ...startSession(response.data), recoveryCodes: response.data.recoveryCodes as string[] };
+    },
+
+    /** Step 2: a code from the authenticator, or one recovery code. */
+    verifyTwoFactor: async (challengeToken: string, answer: { code: string } | { recoveryCode: string }) => {
+        const response = await api.post('admin/auth/2fa/verify', { challengeToken, ...answer }, { withCredentials: true });
+        return { ...startSession(response.data), recoveryCodesLeft: response.data.recoveryCodesLeft as number | undefined };
+    },
+
+    getTwoFactorStatus: async (): Promise<{ enabled: boolean; enabledAt: string | null; recoveryCodesLeft: number }> => {
+        const response = await api.get('admin/2fa');
+        return response.data.data;
+    },
+
+    /** A new set of recovery codes (the old ones stop working). Needs the password re-check and a current code. */
+    regenerateRecoveryCodes: async (code: string): Promise<string[]> => {
+        const response = await api.post('admin/2fa/recovery-codes', { code });
+        return response.data.recoveryCodes;
+    },
+
+    /** The signed-in admin. Also notes until when this session's password check lasts (after a reload too). */
     getProfile: async () => {
         const response = await api.get('admin/profile');
-        return response.data;
+        const { reauthUntil: until, ...admin } = response.data;
+        noteReauthUntil(until);
+        return admin;
     },
 
     // Ends this admin session on the server (revokes its refresh-token family) and clears the cookie.
@@ -587,6 +635,65 @@ export const ordersAPI = {
     },
 }
 
+// Dashboard (admin insights). Amounts are kobo; dates are Lagos days (YYYY-MM-DD).
+export type OverviewOrder = {
+    id: string;
+    createdAt: string;
+    status: string;
+    paymentStatus: string | null;
+    paid: boolean;
+    customerName: string | null;
+    customerEmail: string;
+    itemCount: number;
+    totalKobo: number;
+};
+export type Kpi = { value: number; previous: number; changePct: number | null };
+export type OverviewRange = { from: string; to: string; days: number };
+export type RankedProduct = { productId: string | null; name: string; units: number; revenueKobo: number };
+export type DashboardOverview = {
+    range: OverviewRange;
+    previousRange: OverviewRange;
+    timezone: string;
+    includesTestPayments: boolean;
+    kpis: { revenueKobo: Kpi; orders: Kpi; averageOrderValueKobo: Kpi; newCustomers: Kpi };
+    daily: Array<{ day: string; orders: number; revenueKobo: number }>;
+    ordersByStatus: Array<{ status: string; count: number }>;
+    revenueByCategory: Array<{ categoryId: string | null; name: string; units: number; revenueKobo: number }>;
+    topProducts: { byUnits: RankedProduct[]; byRevenue: RankedProduct[] };
+    lowStock: { threshold: number; count: number; products: Array<{ id: string; name: string; sku: string | null; stock: number }> };
+    needsAttention: Record<'toFulfil' | 'awaitingPayment' | 'refundProblems', { count: number; orders: OverviewOrder[] }>;
+    recentOrders: OverviewOrder[];
+};
+export type ActivityInsights = {
+    days: number;
+    from: string;
+    to: string;
+    totals: { views: number; searches: number; categories: number };
+    daily: Array<{ day: string; views: number; searches: number; categories: number }>;
+    topProducts: Array<{ id: string; name: string | null; count: number }>;
+    topCategories: Array<{ id: string; name: string | null; count: number }>;
+    topSearches: Array<{ term: string; count: number }>;
+    minSearchCount: number;
+};
+
+export const insightsAPI = {
+    /** Sales, orders and stock for these Lagos days (both included), against the period before. */
+    getOverview: async (from: string, to: string): Promise<DashboardOverview> => {
+        const response = await api.get('admin/insights/overview', { params: { from, to } });
+        return response.data.data;
+    },
+    /** The dashboard figures and every order of these Lagos days (no customer details), as an Excel or PDF file. */
+    exportOverview: async (from: string, to: string, format: 'xlsx' | 'pdf'): Promise<Blob> => {
+        const response = await api.get('admin/insights/export', { params: { from, to, format }, responseType: 'blob' });
+        return response.data;
+    },
+    /** Store-wide shopper activity totals (no per-shopper data) for the last 7, 30 or 90 days. */
+    getActivity: async (days: 7 | 30 | 90): Promise<ActivityInsights> => {
+        const response = await api.get('admin/insights/activity', { params: { days } });
+        return response.data.data;
+    },
+};
+
 // Shipping Pricing API
 export const shippingAPI = {
     getSettings: async () => {
@@ -615,6 +722,112 @@ export const shippingAPI = {
     },
 };
 
+// Pickup stations (parks where a logistics company receives parcels). Deactivated, never deleted.
+// Adding or editing one needs a recent password check; the interceptor above asks for it.
+export type PickupStation = {
+    id: string;
+    name: string;
+    address: string;
+    state: string;
+    city: string;
+    latitude: number;
+    longitude: number;
+    googlePlaceId: string | null;
+    logisticsName: string;
+    logisticsPhone: string;
+    isActive: boolean;
+    createdAt: string;
+    updatedAt: string;
+};
+
+export type PickupStationInput = {
+    name: string;
+    address: string;
+    state: string;
+    city: string;
+    latitude: number;
+    longitude: number;
+    googlePlaceId?: string | null;
+    logisticsName: string;
+    logisticsPhone: string;
+};
+
+export const pickupStationsAPI = {
+    list: async (): Promise<PickupStation[]> => {
+        const response = await api.get('admin/pickup-stations');
+        return response.data.data;
+    },
+    create: async (input: PickupStationInput): Promise<PickupStation> => {
+        const response = await api.post('admin/pickup-stations', input);
+        return response.data.data;
+    },
+    update: async (id: string, changes: Partial<PickupStationInput> & { isActive?: boolean }): Promise<PickupStation> => {
+        const response = await api.patch(`admin/pickup-stations/${id}`, changes);
+        return response.data.data;
+    },
+};
+
+// The pickup details on an order (snapshot of the station when the order was placed, plus the
+// dispatch details), as the orders API returns them.
+export type OrderPickup = {
+    station_id: string | null;
+    station_name: string;
+    station_address: string;
+    state: string;
+    city: string;
+    latitude: number;
+    longitude: number;
+    logistics_name: string;
+    logistics_phone: string;
+    contact_name: string;
+    contact_phone: string;
+    driver_name: string | null;
+    driver_phone: string | null;
+    waybill_number: string | null;
+    dispatched_at: string | null;
+    ready_at: string | null;
+    collected_at: string | null;
+};
+
+export type PickupLabel = {
+    order_id: string;
+    order_number: string;
+    order_status: string;
+    ordered_at: string;
+    customer_name: string;
+    customer_phone: string;
+    station_name: string;
+    station_address: string;
+    city: string;
+    state: string;
+    logistics_name: string;
+    logistics_phone: string;
+    waybill_number: string | null;
+};
+
+export type DispatchInput = { driver_name: string; driver_phone: string; waybill_number?: string };
+
+// Pickup steps on an order. Each returns the updated order. The label shows the customer's name
+// and phone, so it needs a recent password check (the interceptor asks for it).
+export const pickupOrdersAPI = {
+    label: async (orderId: string): Promise<PickupLabel> => {
+        const response = await api.get(`admin/pickup-orders/${orderId}/label`);
+        return response.data.data;
+    },
+    dispatch: async (orderId: string, input: DispatchInput) => {
+        const response = await api.post(`admin/pickup-orders/${orderId}/dispatch`, input);
+        return response.data.data;
+    },
+    ready: async (orderId: string) => {
+        const response = await api.post(`admin/pickup-orders/${orderId}/ready`);
+        return response.data.data;
+    },
+    collected: async (orderId: string) => {
+        const response = await api.post(`admin/pickup-orders/${orderId}/collected`);
+        return response.data.data;
+    },
+};
+
 
 export function resolveImageUrl(path?: string | null): string {
     if (!path) return '';
@@ -631,7 +844,8 @@ export function resolveImageUrl(path?: string | null): string {
 export type ContentStatus = 'DRAFT' | 'PUBLISHED';
 export type SettingKey = 'store' | 'contact' | 'announcement' | 'notices' | 'footer' | 'social' | 'faqPage' | 'aboutPage';
 export type HomeSectionType =
-    | 'HERO' | 'FEATURES' | 'TOP_RATED' | 'PRODUCTS' | 'FLASH_SALE' | 'NEW_ARRIVALS' | 'BANNER' | 'COLLECTIONS' | 'BRAND_STORY';
+    | 'HERO' | 'FEATURES' | 'TOP_RATED' | 'PRODUCTS' | 'FLASH_SALE' | 'NEW_ARRIVALS' | 'BANNER' | 'COLLECTIONS' | 'BRAND_STORY'
+    | 'BASED_ON_SEARCH' | 'RECOMMENDED';
 
 export type ContentSetting = {
     key: SettingKey;

@@ -4,11 +4,11 @@ import { toast } from "react-toastify";
 import { contentAPI, contentFieldErrors } from "../../lib/api";
 import type { HomeSection } from "../../lib/api";
 import { FieldsEditor } from "./FieldsEditor";
-import { SECTION_FORMS } from "./specs";
+import { sectionForm } from "./specs";
 import { StatusBadge } from "./StatusBadge";
 
 function SectionEditor({ section, onChanged }: { section: HomeSection; onChanged: () => Promise<void> }) {
-  const form = SECTION_FORMS[section.type];
+  const form = sectionForm(section.type);
   const [value, setValue] = useState<Record<string, unknown>>(section.config);
   const [dirty, setDirty] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -121,7 +121,7 @@ export function HomepageTab() {
     try {
       await contentAPI.setSectionVisibility(section.id, !section.visible);
       await load();
-      toast.success(`${SECTION_FORMS[section.type].title} ${section.visible ? "hidden" : "shown"} on the homepage`);
+      toast.success(`${sectionForm(section.type).title} ${section.visible ? "hidden" : "shown"} on the homepage`);
     } catch {
       toast.error("Could not change visibility.");
     } finally {
@@ -133,7 +133,7 @@ export function HomepageTab() {
     <div className="space-y-3">
       <p className="text-sm text-gray-500">Order and show/hide apply to the live homepage straight away. Text and images go live when you publish.</p>
       {sections.map((section, index) => {
-        const form = SECTION_FORMS[section.type];
+        const form = sectionForm(section.type);
         const isOpen = open === section.id;
         return (
           <div key={section.id} className={`rounded-xl border bg-white shadow-sm ${section.visible ? "border-gray-200" : "border-dashed border-gray-300 opacity-75"}`}>

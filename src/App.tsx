@@ -23,6 +23,8 @@ import 'react-toastify/dist/ReactToastify.css';
 
 // Loaded on demand: the rich-text editor is large and only needed in Content.
 const ContentManager = lazy(() => import("./pages/content/ContentManager"));
+// Loaded on demand: the Google Places search is only used here.
+const PickupStationsPage = lazy(() => import("./pages/PickupStations"));
 
 function ProtectedLayout() {
   const { admin } = useAuth();
@@ -76,6 +78,14 @@ function ProtectedLayout() {
             <Route path="customers" element={<CustomersPage />} />
             <Route path="orders" element={<OrdersPage />} />
             <Route path="shipping" element={<ShippingPricing />} />
+            <Route
+              path="pickup-stations"
+              element={
+                <Suspense fallback={<p className="p-8 text-sm text-gray-500">Loading…</p>}>
+                  <PickupStationsPage />
+                </Suspense>
+              }
+            />
             <Route path="flash-sales" element={<FlashSalesPage />} />
             <Route
               path="content"
@@ -91,7 +101,6 @@ function ProtectedLayout() {
             <Route path="*" element={<Navigate to="dashboard" replace />} />
           </Routes>
         </main>
-        <ToastContainer position="top-right" autoClose={3000} hideProgressBar={false} newestOnTop closeOnClick rtl={false} pauseOnFocusLoss draggable pauseOnHover theme="light" />
       </div>
     </div>
   );
@@ -109,7 +118,11 @@ export default function App() {
     );
   }
 
+  // One toast container for every page, so notices raised on the sign-in page
+  // (and carried across the redirect to the dashboard) are shown.
   return (
+    <>
+    <ToastContainer position="top-right" autoClose={3000} hideProgressBar={false} newestOnTop closeOnClick rtl={false} pauseOnFocusLoss draggable pauseOnHover theme="light" />
     <Routes>
       <Route path="/" element={<Navigate to="/auth" replace />} />
       <Route path="/auth" element={<AuthPage />} />
@@ -121,5 +134,6 @@ export default function App() {
       />
       <Route path="*" element={<Navigate to="/auth" replace />} />
     </Routes>
+    </>
   );
 }

@@ -1,4 +1,4 @@
-import { BarChart3, FileText, LogOut, MessageSquare, Package, Settings, ShoppingBasket, ShoppingCart, Tag, Truck, Users, X, Zap } from "lucide-react";
+import { BarChart3, FileText, LogOut, MapPin, MessageSquare, Package, Settings, ShoppingBasket, ShoppingCart, Tag, Truck, Users, X, Zap } from "lucide-react";
 import { toast } from "react-toastify";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../contexts/AuthContext";
@@ -75,6 +75,7 @@ export const Sidebar = ({ currentPage, onNavigate, onClose }: SidebarProps) => {
               <MenuItem icon={Users} label="Customers" page="customers" />
               <MenuItem icon={ShoppingCart} label="Orders" page="orders" />
               <MenuItem icon={Truck} label="Shipping" page="shipping" />
+              <MenuItem icon={MapPin} label="Pickup stations" page="pickup-stations" />
               <MenuItem icon={Zap} label="Flash Sales" page="flash-sales" />
               <MenuItem icon={Tag} label="Coupons" page="coupons" />
               <MenuItem icon={FileText} label="Content" page="content" />

@@ -1,7 +1,10 @@
 import { Eye, Search, X } from "lucide-react";
 import { Fragment, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { toast } from "react-toastify";
 import { ordersAPI, resolveImageUrl } from "../lib/api";
+import type { OrderPickup } from "../lib/api";
+import { PickupDetails, PickupSteps } from "../components/PickupPanel";
 
 type OrderLineItem = {
   id: string;
@@ -33,7 +36,46 @@ type Order = {
   status: string;
   total: number;
   address?: OrderAddress | null;
+  pickup?: OrderPickup | null;
   items: OrderLineItem[];
+};
+
+// Status choices in the dropdown. Pickup orders move past processing with the pickup step buttons
+// (dispatch needs the driver's details), so from then on the dropdown only shows where it is.
+const statusLabel = (status: string) => status.replace(/_/g, " ");
+const HOME_DELIVERY_STATUSES = ["pending", "processing", "shipped", "delivered", "cancelled"];
+const PICKUP_FORM_STATUSES = ["pending", "processing", "cancelled"];
+const statusChoices = (order: Order) =>
+  !order.pickup ? HOME_DELIVERY_STATUSES : PICKUP_FORM_STATUSES.includes(order.status) ? PICKUP_FORM_STATUSES : [order.status];
+
+const normalizeOrder = (o: any): Order => {
+  const rawId = String(o.id || o._id || "");
+  const rawItems = Array.isArray(o.items) ? o.items : Array.isArray(o.products) ? o.products : [];
+  const normalizedItems: OrderLineItem[] = rawItems.map((item: any) => ({
+    id: String(item.id || item._id || `${rawId}-${item.product_id || item.productId || item.name}`),
+    name: item.name || item.product_name || "Item",
+    quantity: Number(item.quantity || 0) || 0,
+    priceKobo: Number(item.price_kobo || item.priceKobo || 0) || 0,
+    imageUrl: item.image_url || item.imageUrl || undefined,
+    images: Array.isArray(item.images) ? item.images : [],
+    selectedSize: item.selected_size || item.selectedSize || undefined,
+    selectedColor: item.selected_color || item.selectedColor || undefined,
+  }));
+
+  return {
+    id: rawId,
+    orderNo: o.orderNo || o.orderNumber || `#${rawId.slice(-8).toUpperCase()}`,
+    date: o.created_at || o.createdAt || "",
+    customer: o.user?.name || o.user?.email || o.customer?.name || "Customer",
+    itemCount: normalizedItems.reduce((sum, item) => sum + item.quantity, 0),
+    paymentStatus: o.payment?.status || o.payment_status || o.paymentStatus || "pending",
+    paymentReference: o.payment?.reference || o.payment_reference || undefined,
+    status: (o.status === "pending_fulfillment" ? "pending" : o.status) || "pending",
+    total: o.totals?.grand_total_kobo ? o.totals.grand_total_kobo / 100 : o.total || o.totalAmount || 0,
+    address: o.address || o.shipping_address || null,
+    pickup: o.pickup || null,
+    items: normalizedItems,
+  };
 };
 
 type PreviewItem = {
@@ -74,35 +116,7 @@ export function OrdersPage() {
       setError(null);
       const res = await ordersAPI.getAllOrders();
       const list = Array.isArray(res) ? res : res?.orders || res?.data || [];
-      const normalized: Order[] = list.map((o: any) => {
-        const rawId = String(o.id || o._id || "");
-        const rawItems = Array.isArray(o.items) ? o.items : Array.isArray(o.products) ? o.products : [];
-        const normalizedItems: OrderLineItem[] = rawItems.map((item: any) => ({
-          id: String(item.id || item._id || `${rawId}-${item.product_id || item.productId || item.name}`),
-          name: item.name || item.product_name || "Item",
-          quantity: Number(item.quantity || 0) || 0,
-          priceKobo: Number(item.price_kobo || item.priceKobo || 0) || 0,
-          imageUrl: item.image_url || item.imageUrl || undefined,
-          images: Array.isArray(item.images) ? item.images : [],
-          selectedSize: item.selected_size || item.selectedSize || undefined,
-          selectedColor: item.selected_color || item.selectedColor || undefined,
-        }));
-
-        return {
-          id: rawId,
-          orderNo: o.orderNo || o.orderNumber || `#${rawId.slice(-8).toUpperCase()}`,
-          date: o.created_at || o.createdAt || "",
-          customer: o.user?.name || o.user?.email || o.customer?.name || "Customer",
-          itemCount: normalizedItems.reduce((sum, item) => sum + item.quantity, 0),
-          paymentStatus: o.payment?.status || o.payment_status || o.paymentStatus || "pending",
-          paymentReference: o.payment?.reference || o.payment_reference || undefined,
-          status: (o.status === "pending_fulfillment" ? "pending" : o.status) || "pending",
-          total: o.totals?.grand_total_kobo ? o.totals.grand_total_kobo / 100 : o.total || o.totalAmount || 0,
-          address: o.address || o.shipping_address || null,
-          items: normalizedItems,
-        };
-      });
-      setOrders(normalized);
+      setOrders(list.map(normalizeOrder));
     } catch (e: any) {
       const msg = e?.response?.data?.message || e?.message || "Failed to load orders";
       setError(msg);
@@ -116,10 +130,19 @@ export function OrdersPage() {
     load();
   }, []);
 
+  // A link from the dashboard (?order=<id>) opens that order once the list has loaded.
+  const [searchParams] = useSearchParams();
+  const linkedOrderId = searchParams.get("order");
+  useEffect(() => {
+    if (!linkedOrderId || !orders.some((order) => order.id === linkedOrderId)) return;
+    setExpandedOrderId(linkedOrderId);
+    requestAnimationFrame(() => document.getElementById(`order-${linkedOrderId}`)?.scrollIntoView({ block: "center" }));
+  }, [linkedOrderId, orders]);
+
   const stats = useMemo(() => {
     const totalOrders = orders.length;
     const pending = orders.filter((order) => order.status === "pending").length;
-    const completed = orders.filter((order) => ["complete", "completed", "delivered"].includes(order.status)).length;
+    const completed = orders.filter((order) => ["complete", "completed", "delivered", "collected"].includes(order.status)).length;
     const cancelled = orders.filter((order) => order.status === "cancelled").length;
     return { totalOrders, pending, completed, cancelled };
   }, [orders]);
@@ -162,6 +185,12 @@ export function OrdersPage() {
     if (status === "refund_pending") return "Refund Pending";
     if (status === "refund_failed") return "Refund Failed";
     return status.replace(/_/g, " ").toUpperCase();
+  };
+
+  // A pickup step returns the updated order: swap it in, keeping the list as it is.
+  const replaceOrder = (raw: unknown) => {
+    const next = normalizeOrder(raw);
+    setOrders((prev) => prev.map((entry) => (entry.id === next.id ? next : entry)));
   };
 
   const openPreview = (item: OrderLineItem) => {
@@ -265,7 +294,7 @@ export function OrdersPage() {
 
                   return (
                     <Fragment key={order.id}>
-                      <tr className="border-b last:border-0 hover:bg-gray-50">
+                      <tr id={`order-${order.id}`} className="border-b last:border-0 hover:bg-gray-50">
                         <td className="py-4 px-4 font-medium text-gray-900">{order.orderNo}</td>
                         <td className="py-4 px-4 text-gray-600">{formatDate(order.date)}</td>
                         <td className="py-4 px-4 text-gray-900">{order.customer}</td>
@@ -307,11 +336,13 @@ export function OrdersPage() {
                                 toast.error(err?.response?.data?.message || err?.message || "Failed to update order");
                               }
                             }}
-                            className="px-2 py-1 border border-gray-200 rounded"
+                            className="px-2 py-1 border border-gray-200 rounded disabled:bg-gray-50"
+                            disabled={statusChoices(order).length === 1}
+                            aria-label={`Status of order ${order.orderNo}`}
                           >
-                            {["pending", "processing", "shipped", "delivered", "cancelled"].map((status) => (
+                            {statusChoices(order).map((status) => (
                               <option key={status} value={status}>
-                                {status}
+                                {statusLabel(status)}
                               </option>
                             ))}
                           </select>
@@ -403,6 +434,12 @@ export function OrdersPage() {
                               </div>
 
                               <div className="space-y-4">
+                                {order.pickup ? (
+                                  <>
+                                    <PickupDetails pickup={order.pickup} />
+                                    <PickupSteps orderId={order.id} status={order.status} onUpdated={replaceOrder} />
+                                  </>
+                                ) : (
                                 <div className="rounded-2xl border border-gray-200 bg-white p-4">
                                   <p className="text-xs font-semibold uppercase tracking-[0.24em] text-gray-400">Delivery</p>
                                   <div className="mt-3 space-y-2 text-sm text-gray-700">
@@ -414,6 +451,7 @@ export function OrdersPage() {
                                     <p>Phone: {order.address?.phone || "No phone provided"}</p>
                                   </div>
                                 </div>
+                                )}
 
                                 <div className="rounded-2xl border border-gray-200 bg-white p-4">
                                   <p className="text-xs font-semibold uppercase tracking-[0.24em] text-gray-400">Payment & Fulfilment</p>

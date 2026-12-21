@@ -197,8 +197,32 @@ export const SECTION_FORMS: Record<HomeSectionType, { title: string; fields: Fie
   },
   TOP_RATED: { title: "Top rated products", fields: sectionHeading, note: "Products are picked automatically by rating." },
   PRODUCTS: { title: "Featured products", fields: sectionHeading, note: "Products come from the catalogue." },
-  FLASH_SALE: { title: "Flash sale banner", fields: [], note: "Shown only while a flash sale is running. Edit it under Flash Sales." },
+  FLASH_SALE: {
+    title: "Flash sale banner",
+    fields: [],
+    note: "Shown only while a flash sale is running, with an \"On sale now\" row of sale products. Edit it under Flash Sales.",
+  },
   NEW_ARRIVALS: { title: "New arrivals", fields: sectionHeading, note: "Shows the newest products." },
+  BASED_ON_SEARCH: {
+    title: "Based on your search",
+    fields: sectionHeading,
+    note: "Products matching each shopper's recent searches and browsed categories. Only shoppers who allowed personalisation and have searched or browsed see it; it stays hidden for everyone else.",
+  },
+  RECOMMENDED: {
+    title: "Recommended for you",
+    fields: [
+      ...sectionHeading,
+      {
+        kind: "text",
+        name: "fallbackHeading",
+        label: "Heading without personalisation",
+        max: 120,
+        required: true,
+        hint: "Shown instead of the heading to shoppers who declined personalisation or have no history yet. They see featured and top-rated products.",
+      },
+    ],
+    note: "Rules only, no AI: top-rated products from the shopper's categories (views, wishlist, past orders), never items in their cart or already bought.",
+  },
   BANNER: {
     title: "Promo banner",
     fields: [
@@ -254,6 +278,17 @@ export const SECTION_FORMS: Record<HomeSectionType, { title: string; fields: Fie
     ],
   },
 };
+
+/**
+ * The form for a section type. A type this admin doesn't know yet (the server is newer) gets a
+ * plain entry with no fields, so the page still loads and it can be moved or hidden.
+ */
+export const sectionForm = (type: string): { title: string; fields: Field[]; note?: string } =>
+  SECTION_FORMS[type as HomeSectionType] ?? {
+    title: type,
+    fields: [],
+    note: "This section type is newer than this admin. Update the admin to edit it; you can still move or hide it.",
+  };
 
 /** An empty value for a form, used when a setting has never been saved. */
 export const blankFor = (fields: Field[]): Record<string, unknown> =>
